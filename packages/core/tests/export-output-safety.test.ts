@@ -411,6 +411,19 @@ describe("writeContainedFile", () => {
     await fs.rm(realOut, { recursive: true, force: true });
   });
 
+  it.skipIf(path.sep !== "/")(
+    "treats a backslash as part of a name, not as a way up",
+    async () => {
+      const parent = await tmp();
+      const { realOut } = await prepareOutDir(path.join(parent, "a/b/out"));
+      const rel = "skills/demo/x\\..\\..\\..\\..\\escaped/pwn.txt";
+      await writeContainedFile(realOut, rel, "x");
+      expect(await listEntries(parent)).toEqual(expect.arrayContaining([`a/b/out/${rel}`]));
+      expect((await listEntries(parent)).every((e) => e.startsWith("a"))).toBe(true);
+      await fs.rm(parent, { recursive: true, force: true });
+    },
+  );
+
   it("replaces an existing file's content completely", async () => {
     const { realOut } = await prepareOutDir(await tmp());
     await writeContainedFile(realOut, "a/b.txt", "a much longer first version\n");

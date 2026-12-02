@@ -164,7 +164,13 @@ async function ensureContainedDir(
   relPath: string,
 ): Promise<string> {
   let current = realOut;
-  for (const segment of relDir.split(/[\\/]+/).filter((s) => s !== "" && s !== ".")) {
+  // Split on the platform separator only: on POSIX a backslash is an ordinary
+  // filename character, and splitting on it would turn the single name
+  // `x\..\..` into parent steps.
+  for (const segment of relDir.split(path.sep).filter((s) => s !== "" && s !== ".")) {
+    if (segment === "..") {
+      throw new Error(`Refusing to write outside outDir: ${relPath}`);
+    }
     const next = path.join(current, segment);
     let lstat = await fs.lstat(next).catch((err: NodeJS.ErrnoException) => {
       if (err.code === "ENOENT") return null;
