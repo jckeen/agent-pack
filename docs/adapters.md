@@ -72,7 +72,7 @@ Nested skill symlinks are skipped rather than dereferenced, preventing a skill
 from absorbing unrelated project files or recursive directory cycles. The
 Claude Code importer follows a symlink only when its real target stays inside
 the import source (or, for your own `~/.claude`, inside your home directory),
-and walks each real directory once. Claude
+skips a link that leads back into a directory it is already inside, and caps the number of directories it visits. Claude
 Code and Codex command hooks preserve matcher, async, timeout, Windows-command,
 and status options; non-command and malformed handlers are skipped rather than
 converted to shell execution. Alternate Windows commands are independently

@@ -7,12 +7,17 @@
 // importer will hold in memory.
 
 import { isUtf8 } from "node:buffer";
+import { constants as fsConstants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+
+import { isInsideOrEqual } from "../exports/outputSafety.js";
 
 export const MAX_IMPORT_FILES = 5000;
 export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMPORT_TOTAL_BYTES = 50 * 1024 * 1024;
+/** Directory visits per import — bounds a symlink lattice that holds few files. */
+export const MAX_IMPORT_DIRS = 10_000;
 
 const SUBTREE_IGNORE = new Set([
   ".git",
@@ -43,8 +48,7 @@ export interface ContainedReaderOptions {
 
 /** True when `abs` is `root` or lexically inside it. */
 export function isInsideRoot(root: string, abs: string): boolean {
-  const rel = path.relative(root, abs);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return isInsideOrEqual(root, abs);
 }
 
 /**
@@ -71,8 +75,7 @@ export class ImportByteBudget {
 export class ContainedReader {
   private count = 0;
   private totalBytes = 0;
-  /** Real paths of directories already walked — breaks symlink cycles. */
-  private readonly visitedDirs = new Set<string>();
+  private dirCount = 0;
   private readonly allowedRoots: string[];
 
   constructor(
@@ -147,7 +150,14 @@ export class ContainedReader {
         `${this.options.sourceLabel} exceeds the ${MAX_IMPORT_TOTAL_BYTES}-byte total budget; refusing to import.`,
       );
     }
-    const buf = await fs.readFile(target);
+    const buf = await this.readPinned(target);
+    if (buf === null) {
+      this.warn(
+        rel,
+        `\`${rel}\` changed while it was being read — not read${this.options.escapeNote ?? ""}.`,
+      );
+      return null;
+    }
     // Re-check the budget against the bytes actually read — the pre-read
     // stat.size is advisory (the file may have grown in between).
     if (
@@ -172,13 +182,67 @@ export class ContainedReader {
     return buf.toString("utf8");
   }
 
+  /**
+   * Read the bytes of `target` (a real, contained path) from ONE open handle,
+   * after confirming the handle is the file that path names. The path was
+   * validated a moment ago, but a path is not a file: if it, or a directory
+   * above it, was replaced with a link in between, the handle points somewhere
+   * else — its device/inode no longer match the path's — and nothing is read
+   * from it. Returns null in that case.
+   */
+  private async readPinned(target: string): Promise<Buffer | null> {
+    const handle = await fs
+      .open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+      .catch(() => null);
+    if (handle === null) return null;
+    try {
+      const [opened, realNow, named] = await Promise.all([
+        handle.stat(),
+        fs.realpath(target).catch(() => null),
+        fs.lstat(target).catch(() => null),
+      ]);
+      if (
+        realNow !== target ||
+        named === null ||
+        !opened.isFile() ||
+        named.dev !== opened.dev ||
+        named.ino !== opened.ino
+      ) {
+        return null;
+      }
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /**
+   * Walk `absDir` (already a real, contained path — callers resolve through
+   * `containedDir`) into `tree` under `relDir`. A directory reached again
+   * through a link is walked again at its new logical location, because two
+   * locations can mean two different things (a skill's `reference/` link to
+   * the `commands/` directory must not swallow the commands). Only a link back
+   * to a directory currently being walked — a cycle — is skipped, and the
+   * total number of directory visits is capped.
+   */
   async walkInto(tree: Map<string, string>, absDir: string, relDir: string): Promise<void> {
-    // `absDir` is already a real, contained path (callers resolve through
-    // containedDir / the recursion below). The visited set breaks cycles
-    // introduced by internal directory symlinks pointing at an ancestor, and
-    // bounds the walk when several aliases point at the same directory.
-    if (this.visitedDirs.has(absDir)) return;
-    this.visitedDirs.add(absDir);
+    await this.walk(tree, absDir, relDir, new Set());
+  }
+
+  private async walk(
+    tree: Map<string, string>,
+    absDir: string,
+    relDir: string,
+    ancestors: ReadonlySet<string>,
+  ): Promise<void> {
+    if (ancestors.has(absDir)) return;
+    this.dirCount += 1;
+    if (this.dirCount > MAX_IMPORT_DIRS) {
+      throw new Error(
+        `${this.options.sourceLabel} has more than ${MAX_IMPORT_DIRS} directories (counting each link to one); refusing to import.`,
+      );
+    }
+    const chain = new Set(ancestors).add(absDir);
     const entries = await fs.readdir(absDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (SUBTREE_IGNORE.has(entry.name)) continue;
@@ -194,15 +258,15 @@ export class ContainedReader {
         }
         const realStat = await fs.stat(real).catch(() => null);
         if (realStat?.isDirectory()) {
-          await this.walkInto(tree, real, rel);
+          await this.walk(tree, real, rel, chain);
           continue;
         }
         // A symlink to a contained file falls through to read() below.
       } else if (lstat.isDirectory()) {
-        // Normalize to the real path so the visited set is canonical even
+        // Normalize to the real path so the cycle check is canonical even
         // when an ancestor was reached through an internal symlink.
         const real = await fs.realpath(abs).catch(() => null);
-        if (real !== null) await this.walkInto(tree, real, rel);
+        if (real !== null) await this.walk(tree, real, rel, chain);
         continue;
       }
       const content = await this.read(abs, rel);

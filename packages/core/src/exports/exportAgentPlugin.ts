@@ -11,6 +11,7 @@ import { renderSkillMd } from "../skills/agentskills.js";
 import { guidanceSkillName } from "./exportPlugin.js";
 import {
   assertNoPathConflicts,
+  packSourceRealPaths,
   prepareOutDir,
   removeManagedPaths,
   writeContainedFile,
@@ -121,12 +122,12 @@ export async function exportAgentPlugin(
   // retain the previous profile's hooks/commands, and a re-import of the
   // "safe" output would resurrect them. A pre-existing symlink at a managed
   // path is refused outright: it would redirect the write outside outDir.
-  await removeManagedPaths(realOut, [
-    "plugin.json",
-    "mcp.json",
-    "skills",
-    AGENTPACK_EXTENSION_NAMESPACE,
-  ]);
+  // So is a path holding the pack's own source (`--out` = the pack dir).
+  await removeManagedPaths(
+    realOut,
+    ["plugin.json", "mcp.json", "skills", AGENTPACK_EXTENSION_NAMESPACE],
+    await packSourceRealPaths(loaded),
+  );
 
   const written: string[] = [];
   for (const file of pluginFiles) {

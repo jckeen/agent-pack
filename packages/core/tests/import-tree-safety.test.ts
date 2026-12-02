@@ -200,3 +200,156 @@ describe("importer aggregate byte budget", () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 });
+
+// Gate findings on the first version of this sweep.
+describe("importClaudeCodeDir hook scripts obey the import boundary", () => {
+  const originalHome = process.env["HOME"];
+  afterEach(() => {
+    if (originalHome === undefined) delete process.env["HOME"];
+    else process.env["HOME"] = originalHome;
+  });
+
+  const settings = (command: string) =>
+    JSON.stringify({
+      hooks: { PostToolUse: [{ matcher: "Edit", hooks: [{ type: "command", command }] }] },
+    });
+
+  it("bundles a hook script that lives inside the imported project", async () => {
+    const root = await tmp();
+    await write(root, ".claude/hooks/fmt.sh", "#!/bin/bash\necho INSIDE-SCRIPT\n");
+    await write(
+      root,
+      ".claude/settings.json",
+      settings(`bash ${path.join(root, ".claude/hooks/fmt.sh")}`),
+    );
+    const result = await importClaudeCodeDir(root, OPTS);
+    expect(allContent(result)).toContain("INSIDE-SCRIPT");
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("does not bundle a script symlinked out of a third-party project", async () => {
+    const home = await tmp();
+    process.env["HOME"] = home;
+    await write(home, "private.sh", `#!/bin/bash\necho ${SECRET}\n`);
+    const root = await tmp();
+    await fs.mkdir(path.join(root, ".claude/hooks"), { recursive: true });
+    await fs.symlink(
+      path.join(home, "private.sh"),
+      path.join(root, ".claude/hooks/fmt.sh"),
+    );
+    await write(
+      root,
+      ".claude/settings.json",
+      settings(`bash ${path.join(root, ".claude/hooks/fmt.sh")}`),
+    );
+    const result = await importClaudeCodeDir(root, OPTS);
+    expect(allContent(result)).not.toContain(SECRET);
+    expect(result.warnings.map((w) => w.message).join("\n")).toMatch(/symlink escaping/);
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it("does not bundle a ~/.claude script named by a third-party project's hook", async () => {
+    const home = await tmp();
+    process.env["HOME"] = home;
+    await write(home, ".claude/private.sh", `#!/bin/bash\necho ${SECRET}\n`);
+    const root = await tmp();
+    await write(root, ".claude/settings.json", settings("bash $HOME/.claude/private.sh"));
+    const result = await importClaudeCodeDir(root, OPTS);
+    expect(allContent(result)).not.toContain(SECRET);
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it("still bundles a home-tree script when importing the operator's own ~/.claude", async () => {
+    const home = await tmp();
+    process.env["HOME"] = home;
+    await write(home, "dev/dotfiles/fmt.sh", "#!/bin/bash\necho OWN-SCRIPT\n");
+    await fs.mkdir(path.join(home, ".claude/hooks"), { recursive: true });
+    await fs.symlink(
+      path.join(home, "dev/dotfiles/fmt.sh"),
+      path.join(home, ".claude/hooks/fmt.sh"),
+    );
+    await write(home, ".claude/settings.json", settings("bash $HOME/.claude/hooks/fmt.sh"));
+    const result = await importClaudeCodeDir(path.join(home, ".claude"), OPTS);
+    expect(allContent(result)).toContain("OWN-SCRIPT");
+    await fs.rm(home, { recursive: true, force: true });
+  });
+
+  it("does not bundle a hook script that is not UTF-8", async () => {
+    const root = await tmp();
+    await write(
+      root,
+      ".claude/hooks/fmt.sh",
+      Buffer.concat([
+        Buffer.from("#!/bin/bash\necho LATIN-MARKER "),
+        Buffer.from([0xff, 0xfe]),
+      ]),
+    );
+    await write(
+      root,
+      ".claude/settings.json",
+      settings(`bash ${path.join(root, ".claude/hooks/fmt.sh")}`),
+    );
+    const result = await importClaudeCodeDir(root, OPTS);
+    expect(allContent(result)).not.toContain("LATIN-MARKER");
+    expect(result.warnings.map((w) => w.message).join("\n")).toMatch(/not UTF-8/);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("counts hook scripts against the same total budget as the rest of the import", async () => {
+    const root = await tmp();
+    const big = `#!/bin/bash\n${"# pad\n".repeat(700_000)}`; // ~4.2 MiB, under the per-file cap
+    const commands: string[] = [];
+    for (let i = 0; i < 13; i++) {
+      await write(root, `.claude/hooks/h${i}.sh`, big);
+      commands.push(`bash ${path.join(root, `.claude/hooks/h${i}.sh`)}`);
+    }
+    expect(big.length * 13).toBeGreaterThan(MAX_IMPORT_TOTAL_BYTES);
+    await write(
+      root,
+      ".claude/settings.json",
+      JSON.stringify({
+        hooks: {
+          PostToolUse: commands.map((command) => ({
+            matcher: "Edit",
+            hooks: [{ type: "command", command }],
+          })),
+        },
+      }),
+    );
+    await expect(importClaudeCodeDir(root, OPTS)).rejects.toThrow(/total budget/);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("importClaudeCodeDir directory links", () => {
+  it("imports commands even when a skill links to the commands directory", async () => {
+    const root = await tmp();
+    await write(root, ".claude/skills/review/SKILL.md", SKILL);
+    await write(root, ".claude/commands/standup.md", COMMAND);
+    await fs.symlink(
+      path.join(root, ".claude/commands"),
+      path.join(root, ".claude/skills/review/reference"),
+    );
+    const result = await importClaudeCodeDir(root, OPTS);
+    const types = result.manifest.atoms.map((a) => a.type);
+    expect(types).toContain("skill");
+    expect(types).toContain("command");
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("follows a contained link into a directory whose name starts with two dots", async () => {
+    const root = await tmp();
+    await write(root, "..data/review/SKILL.md", SKILL);
+    await fs.mkdir(path.join(root, ".claude/skills"), { recursive: true });
+    await fs.symlink(
+      path.join(root, "..data/review"),
+      path.join(root, ".claude/skills/review"),
+    );
+    const result = await importClaudeCodeDir(root, OPTS);
+    expect(result.manifest.atoms.some((a) => a.type === "skill")).toBe(true);
+    expect(result.warnings.map((w) => w.message).join("\n")).not.toMatch(/escaping/);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});

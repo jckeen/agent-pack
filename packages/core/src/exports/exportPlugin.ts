@@ -18,6 +18,7 @@ import {
 } from "../skills/agentskills.js";
 import {
   assertNoPathConflicts,
+  packSourceRealPaths,
   prepareOutDir,
   removeManagedPaths,
   writeContainedFile,
@@ -129,8 +130,13 @@ export async function exportPlugin(
   assertNoPathConflicts(pluginFiles.map((f) => f.path));
   // Same rule as the Agent Plugins exporter (#216): the plugin's component
   // paths are replaced wholesale so a narrower re-export cannot retain the
-  // wider profile's hooks/commands/MCP servers; a symlink there is refused.
-  await removeManagedPaths(realOut, PLUGIN_MANAGED_PATHS);
+  // wider profile's hooks/commands/MCP servers; a symlink there is refused,
+  // and so is a path holding the pack's own source (`--out` = the pack dir).
+  await removeManagedPaths(
+    realOut,
+    PLUGIN_MANAGED_PATHS,
+    await packSourceRealPaths(loaded),
+  );
   const written: string[] = [];
   for (const file of pluginFiles) {
     written.push(

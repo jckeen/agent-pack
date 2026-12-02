@@ -25,7 +25,12 @@ import {
 } from "../skills/agentskills.js";
 import { isCredentialFreeHttpUrl } from "../adapters/commandGate.js";
 import { invalidChatMcpFields } from "../adapters/mcpValidation.js";
-import { prepareOutDir, removeManagedPaths, writeContainedFile } from "./outputSafety.js";
+import {
+  packSourceRealPaths,
+  prepareOutDir,
+  removeManagedPaths,
+  writeContainedFile,
+} from "./outputSafety.js";
 
 /** Everything `exportChat` writes — replaced on every export. */
 const CHAT_MANAGED_PATHS = [
@@ -151,15 +156,13 @@ export async function exportChat(options: ExportChatOptions): Promise<ExportChat
     onlyAtoms: options.onlyAtoms,
   });
 
-  const { outDir, realOut } = await prepareOutDir(options.outDir);
-  // The bundle's own outputs are replaced wholesale (#216): a narrower
-  // re-export must not keep the wider profile's skill ZIPs or connectors.
-  await removeManagedPaths(realOut, CHAT_MANAGED_PATHS);
-  const written: string[] = [];
-
+  // Everything is compiled in memory first. Nothing in the output directory
+  // is touched until every atom has been read and rendered, so a source that
+  // fails to compile leaves the previous bundle as it was.
+  const outDir = path.resolve(options.outDir);
+  const pending: Array<{ relPath: string; content: string | Uint8Array }> = [];
   const write = async (relPath: string, content: string | Uint8Array) => {
-    await writeContainedFile(realOut, relPath, content);
-    written.push(relPath);
+    pending.push({ relPath, content });
   };
 
   // ---------- 1. Skill ZIPs ----------
@@ -212,6 +215,16 @@ export async function exportChat(options: ExportChatOptions): Promise<ExportChat
   );
   const readmeContent = readme(loaded.manifest, profile, skills, connectors, report);
   await write("README.md", readmeContent);
+
+  // The bundle's own outputs are replaced wholesale (#216): a narrower
+  // re-export must not keep the wider profile's skill ZIPs or connectors.
+  const { realOut } = await prepareOutDir(outDir);
+  await removeManagedPaths(realOut, CHAT_MANAGED_PATHS, await packSourceRealPaths(loaded));
+  const written: string[] = [];
+  for (const file of pending) {
+    await writeContainedFile(realOut, file.relPath, file.content);
+    written.push(file.relPath);
+  }
 
   return {
     outDir,

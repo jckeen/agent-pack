@@ -985,7 +985,12 @@ async function fetchRemotePack(params: {
       // registry names may resolve outside the materialization directory.
       const dest = path.resolve(tmpRoot, file.path);
       const destRel = path.relative(tmpRoot, dest);
-      if (destRel === "" || destRel.startsWith("..") || path.isAbsolute(destRel)) {
+      if (
+        destRel === "" ||
+        destRel === ".." ||
+        destRel.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(destRel)
+      ) {
         throw new Error(
           `Registry returned a file path outside the pack: ${JSON.stringify(file.path)}`,
         );

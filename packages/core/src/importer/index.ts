@@ -299,10 +299,12 @@ export async function foldImportInto(params: {
         // The stale sweep walked `atoms/` as it is on disk; if a directory on
         // the way is a symlink out of the pack, the file is not ours to delete.
         const realDir = await fs.realpath(path.dirname(path.join(root, c.path)));
-        if (!isInside(realRoot, path.join(realDir, path.basename(c.path)))) {
+        const realFile = path.join(realDir, path.basename(c.path));
+        if (!isInside(realRoot, realFile)) {
           throw new Error("resolves outside the pack directory through a symlink");
         }
-        await fs.unlink(path.join(root, c.path));
+        // Unlink by the path that was checked, not the one that was walked.
+        await fs.unlink(realFile);
       } catch (err) {
         // ENOENT = the desired end-state already holds (the file vanished
         // between the stale walk and the unlink) — not a failure. Any OTHER

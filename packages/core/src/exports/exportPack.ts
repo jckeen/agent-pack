@@ -10,7 +10,7 @@ import { getAdapter } from "../adapters/index.js";
 import { loadManifest } from "../parser/loadManifest.js";
 import { validateManifest } from "../validator/validateManifest.js";
 import { createInstallPlan } from "../planner/createInstallPlan.js";
-import { UnknownProfileError } from "../planner/resolveAtoms.js";
+import { resolveAtoms, UnknownProfileError } from "../planner/resolveAtoms.js";
 import { mapOutputToUserScope, USER_SCOPE_TARGETS } from "../install/userScope.js";
 import {
   assertNoPathConflicts,
@@ -128,7 +128,7 @@ export async function exportPack(options: ExportPackOptions): Promise<ExportResu
   // A reused outDir can still hold what a wider profile wrote (#216). Unlike
   // the plugin/chat bundles, this directory may be a live project, so nothing
   // is deleted: paths this pack owns under another profile are reported.
-  const staleFiles = await findStaleOutputs(realOut, plan, {
+  const { stale: staleFiles, unchecked } = await findStaleOutputs(realOut, plan, {
     manifest: loaded.manifest,
     packRoot: loaded.packRoot,
     target: options.target,
@@ -138,6 +138,12 @@ export async function exportPack(options: ExportPackOptions): Promise<ExportResu
   if (staleFiles.length > 0) {
     plan.warnings.push(
       `The output directory already contains ${staleFiles.length} file(s) this pack emits under another profile or atom selection, not \`${profile}\`: ${staleFiles.join(", ")}. They were left in place — remove them or export to an empty directory, or the directory will not match this profile.`,
+    );
+  }
+
+  if (unchecked.length > 0) {
+    plan.warnings.push(
+      `The check for files left in the output directory by another profile or atom selection is incomplete: ${unchecked.join("; ")}. Files those atoms emitted earlier may still be present.`,
     );
   }
 
@@ -152,6 +158,12 @@ export async function exportPack(options: ExportPackOptions): Promise<ExportResu
  * Paths under `realOut` that exist on disk and that this pack would emit for
  * the same target under SOME profile, but not in the current plan. Scoped to
  * the pack's own outputs, so unrelated files in the directory never appear.
+ *
+ * A profile that cannot be planned as a whole (one atom's source is missing or
+ * escapes the pack) is planned atom by atom instead: an `--only` export of its
+ * other atoms could still have written files. Atoms that cannot be planned
+ * even alone come back in `unchecked`, so the caller reports the scan as
+ * incomplete rather than as clean.
  */
 async function findStaleOutputs(
   realOut: string,
@@ -163,35 +175,51 @@ async function findStaleOutputs(
     adapter: ReturnType<typeof getAdapter>;
     scope?: "project" | "user";
   },
-): Promise<string[]> {
+): Promise<{ stale: string[]; unchecked: string[] }> {
   const current = new Set(plan.files.map((f) => f.path));
   const candidates = new Set<string>();
-  for (const profile of Object.keys(ctx.manifest.profiles)) {
-    let other: InstallPlan;
-    try {
-      other = await createInstallPlan({
-        manifest: ctx.manifest,
-        packRoot: ctx.packRoot,
-        target: ctx.target,
-        profile,
-        adapter: ctx.adapter,
-        ...(ctx.scope ? { scope: ctx.scope } : {}),
-      });
-    } catch {
-      // A profile that cannot be planned could not have been exported either.
-      continue;
-    }
+  const unchecked = new Map<string, string>();
+  const planFor = (profile: string, onlyAtoms?: string[]) =>
+    createInstallPlan({
+      manifest: ctx.manifest,
+      packRoot: ctx.packRoot,
+      target: ctx.target,
+      profile,
+      adapter: ctx.adapter,
+      ...(onlyAtoms ? { onlyAtoms } : {}),
+      ...(ctx.scope ? { scope: ctx.scope } : {}),
+    });
+  const collect = (other: InstallPlan) => {
     for (const file of other.files) {
       const mapped =
         ctx.scope === "user" ? mapOutputToUserScope(ctx.target, file).path : file.path;
       if (!current.has(mapped)) candidates.add(mapped);
+    }
+  };
+  for (const profile of Object.keys(ctx.manifest.profiles)) {
+    try {
+      collect(await planFor(profile));
+      continue;
+    } catch {
+      // Fall through: plan this profile's atoms one at a time.
+    }
+    for (const { atom } of resolveAtoms({ manifest: ctx.manifest, profile })) {
+      if (unchecked.has(atom.id)) continue;
+      try {
+        collect(await planFor(profile, [atom.id]));
+      } catch (err) {
+        unchecked.set(atom.id, err instanceof Error ? err.message : String(err));
+      }
     }
   }
   const stale: string[] = [];
   for (const rel of [...candidates].sort()) {
     if (await fs.lstat(path.join(realOut, rel)).catch(() => null)) stale.push(rel);
   }
-  return stale;
+  return {
+    stale,
+    unchecked: [...unchecked].map(([id, reason]) => `\`${id}\` (${reason})`),
+  };
 }
 
 function resolveProfile(
