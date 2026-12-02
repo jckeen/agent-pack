@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-10-01 — Registry CSRF guard on every session write
+
+- The Origin / `Sec-Fetch-Site` / JSON-content-type guard that protected the admin status route now lives in `apps/registry/lib/csrf.ts` and also covers `POST /api/cli/auth/approve`, `POST /api/tokens`, and `DELETE /api/tokens/[id]` ([#268](https://github.com/jckeen/agent-pack/issues/268)). A `text/plain` body is rejected: `req.json()` parses it regardless of the declared type, and a cross-origin form can send it.
+
 ## 2026-10-01 — Portability labels scoped to Claude surfaces
 
 - `agentpack inspect` now heads its reach summary "Portability across Claude surfaces" and states that the labels are assigned by atom type, do not check MCP transport, policy fields, or account access, and are not a verdict for Codex, Cursor, ChatGPT, or generic output ([#273](https://github.com/jckeen/agent-pack/issues/273)). The model itself is unchanged.
