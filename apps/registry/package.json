@@ -25,13 +25,13 @@
     "@agentpack/core": "workspace:*",
     "@agentpack/db": "workspace:*",
     "@auth/drizzle-adapter": "1.11.3",
-    "@aws-sdk/client-s3": "3.1179.0",
-    "@aws-sdk/s3-request-presigner": "3.1179.0",
+    "@aws-sdk/client-s3": "3.1185.0",
+    "@aws-sdk/s3-request-presigner": "3.1185.0",
     "@neondatabase/serverless": "1.2.2",
     "drizzle-orm": "0.45.4",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "next-auth": "5.0.0-beta.32",
-    "postgres": "4.1.1",
+    "postgres": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "yaml": "2.9.1",
@@ -46,7 +46,7 @@
     "postcss": "^8.5.34",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.0",
+    "vite": "8.4.1",
     "vitest": "5.1.2"
   }
 }
