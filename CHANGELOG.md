@@ -7,6 +7,14 @@
 - **`import --from claude-code` no longer follows symlinks out of the source**: an escaping link is skipped with a warning. Your own `~/.claude` may still link elsewhere under your home directory. Bundled hook scripts are read under the same rules, so a project's hook can no longer pull in a script from `~/.claude` or the rest of your home directory. Binary files are skipped with a warning, and the Claude Code, Codex, and ChatGPT-GPT importers enforce a 50 MiB aggregate budget alongside the per-file limit.
 - **Registry file paths are validated**: the registry client rejects a version whose file list contains an absolute or `..` path before anything is written.
 
+## 2026-10-01 — Registry CSRF guard on every session write
+
+- The Origin / `Sec-Fetch-Site` / JSON-content-type guard that protected the admin status route now lives in `apps/registry/lib/csrf.ts` and also covers `POST /api/cli/auth/approve`, `POST /api/tokens`, and `DELETE /api/tokens/[id]` ([#268](https://github.com/jckeen/agent-pack/issues/268)). A `text/plain` body is rejected: `req.json()` parses it regardless of the declared type, and a cross-origin form can send it.
+
+## 2026-10-01 — Portability labels scoped to Claude surfaces
+
+- `agentpack inspect` now heads its reach summary "Portability across Claude surfaces" and states that the labels are assigned by atom type, do not check MCP transport, policy fields, or account access, and are not a verdict for Codex, Cursor, ChatGPT, or generic output ([#273](https://github.com/jckeen/agent-pack/issues/273)). The model itself is unchanged.
+
 ## 2026-10-01 — Fresh-clone tests and Phase 6 doc accuracy
 
 - `pnpm test` passes on a fresh clone: `@agentpack/connector` now builds `@agentpack/core` before its suite, as the CLI and registry already did ([#266](https://github.com/jckeen/agent-pack/issues/266)).
