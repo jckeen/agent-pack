@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-17 — Owned Agent Plugins namespace
+
+- Export Agent Plugins under `to.agentpack` and identify the AgentPack schema with `agentpack.to`. Legacy `dev.agentpack` packages remain importable; ambiguous mixed namespaces are rejected. Re-export removes both managed namespaces after a complete symlink preflight, preventing stale executable components. Registry endpoints and deployment are unchanged.
+
 ## 2026-10-01 — Registry CSRF guard on every session write
 
 - The Origin / `Sec-Fetch-Site` / JSON-content-type guard that protected the admin status route now lives in `apps/registry/lib/csrf.ts` and also covers `POST /api/cli/auth/approve`, `POST /api/tokens`, and `DELETE /api/tokens/[id]` ([#268](https://github.com/jckeen/agent-pack/issues/268)). A `text/plain` body is rejected: `req.json()` parses it regardless of the declared type, and a cross-origin form can send it.
