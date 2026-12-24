@@ -1,8 +1,8 @@
 // Read-side containment shared by the directory importers. Extracted from the
 // Agent Plugins importer (#215) so every sibling that walks an import source
 // applies the same rules (#216): a symlink is followed only when its REAL
-// target stays inside an allowed root, directory aliases and cycles are walked
-// once, binary files are skipped rather than corrupted through UTF-8
+// target stays inside an allowed root, cycles are cut and link fan-out is
+// capped, binary files are skipped rather than corrupted through UTF-8
 // decoding, and a per-file plus an aggregate byte budget bound what the
 // importer will hold in memory.
 
@@ -18,6 +18,11 @@ export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_IMPORT_TOTAL_BYTES = 50 * 1024 * 1024;
 /** Directory visits per import — bounds a symlink lattice that holds few files. */
 export const MAX_IMPORT_DIRS = 10_000;
+/**
+ * Directory entries examined per import. Skipped files count here and nowhere
+ * else, so this bounds links that lead back to the same skipped files.
+ */
+export const MAX_IMPORT_ENTRIES = 100_000;
 
 const SUBTREE_IGNORE = new Set([
   ".git",
@@ -44,6 +49,8 @@ export interface ContainedReaderOptions {
    * the trees that config legitimately links to.
    */
   extraRoots?: readonly string[];
+  /** Overrides `MAX_IMPORT_ENTRIES`. */
+  maxEntries?: number;
 }
 
 /** True when `abs` is `root` or lexically inside it. */
@@ -76,6 +83,9 @@ export class ContainedReader {
   private count = 0;
   private totalBytes = 0;
   private dirCount = 0;
+  private entryCount = 0;
+  /** Real paths already found not to be text; another link does not re-read them. */
+  private readonly binaryPaths = new Set<string>();
   private readonly allowedRoots: string[];
 
   constructor(
@@ -94,6 +104,13 @@ export class ContainedReader {
     this.warn(
       rel,
       `\`${rel}\` is a symlink escaping the ${this.options.rootLabel} — not read${this.options.escapeNote ?? ""}.`,
+    );
+  }
+
+  private warnBinary(rel: string): void {
+    this.warn(
+      rel,
+      `\`${rel}\` is not UTF-8 text — skipped rather than corrupted${this.options.binaryNote ?? ""}.`,
     );
   }
 
@@ -140,6 +157,10 @@ export class ContainedReader {
       );
       return null;
     }
+    if (this.binaryPaths.has(target)) {
+      this.warnBinary(rel);
+      return null;
+    }
     if (this.count + 1 > MAX_IMPORT_FILES) {
       throw new Error(
         `${this.options.sourceLabel} has more than ${MAX_IMPORT_FILES} files; refusing to import.`,
@@ -171,10 +192,8 @@ export class ContainedReader {
     // NUL check catches most binaries cheaply; isUtf8 catches the rest
     // (e.g. Latin-1) that UTF-8 decoding would corrupt via replacement chars.
     if (buf.includes(0) || !isUtf8(buf)) {
-      this.warn(
-        rel,
-        `\`${rel}\` is not UTF-8 text — skipped rather than corrupted${this.options.binaryNote ?? ""}.`,
-      );
+      this.binaryPaths.add(target);
+      this.warnBinary(rel);
       return null;
     }
     this.count += 1;
@@ -223,7 +242,7 @@ export class ContainedReader {
    * locations can mean two different things (a skill's `reference/` link to
    * the `commands/` directory must not swallow the commands). Only a link back
    * to a directory currently being walked — a cycle — is skipped, and the
-   * total number of directory visits is capped.
+   * total number of directory visits and entries examined is capped.
    */
   async walkInto(tree: Map<string, string>, absDir: string, relDir: string): Promise<void> {
     await this.walk(tree, absDir, relDir, new Set());
@@ -244,7 +263,14 @@ export class ContainedReader {
     }
     const chain = new Set(ancestors).add(absDir);
     const entries = await fs.readdir(absDir, { withFileTypes: true }).catch(() => []);
+    const maxEntries = this.options.maxEntries ?? MAX_IMPORT_ENTRIES;
     for (const entry of entries) {
+      this.entryCount += 1;
+      if (this.entryCount > maxEntries) {
+        throw new Error(
+          `${this.options.sourceLabel} has more than ${maxEntries} entries (counting each link to one); refusing to import.`,
+        );
+      }
       if (SUBTREE_IGNORE.has(entry.name)) continue;
       const abs = path.join(absDir, entry.name);
       const rel = `${relDir}/${entry.name}`;

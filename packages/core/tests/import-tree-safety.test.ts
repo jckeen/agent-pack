@@ -6,7 +6,10 @@ import * as path from "node:path";
 import { importClaudeCodeDir } from "../src/importer/importClaudeCode.js";
 import { importCodexDir } from "../src/importer/importCodex.js";
 import { importChatgptGptDir } from "../src/importer/importChatgptGpt.js";
-import { MAX_IMPORT_TOTAL_BYTES } from "../src/importer/containedReader.js";
+import {
+  ContainedReader,
+  MAX_IMPORT_TOTAL_BYTES,
+} from "../src/importer/containedReader.js";
 
 // Issue #216: `importClaudeCodeDir` walked skills/agents/commands with
 // `fs.stat` (follows symlinks) and never checked the resolved target, so a
@@ -350,6 +353,47 @@ describe("importClaudeCodeDir directory links", () => {
     const result = await importClaudeCodeDir(root, OPTS);
     expect(result.manifest.atoms.some((a) => a.type === "skill")).toBe(true);
     expect(result.warnings.map((w) => w.message).join("\n")).not.toMatch(/escaping/);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+});
+
+describe("ContainedReader bounds work on files it skips", () => {
+  const labels = { sourceLabel: "Test source", rootLabel: "test root" };
+
+  it("reads a rejected binary once, however many links lead to it", async () => {
+    const root = await tmp();
+    await write(root, "blob.bin", Buffer.from([0x00, 0xff]));
+    await fs.symlink(path.join(root, "blob.bin"), path.join(root, "alias.bin"));
+    const warned: string[] = [];
+    const reader = new ContainedReader(root, (source) => warned.push(source), labels);
+
+    expect(await reader.read(path.join(root, "blob.bin"), "blob.bin")).toBeNull();
+    // Now text: only a second read of the bytes could tell the difference.
+    await write(root, "blob.bin", "text");
+    expect(await reader.read(path.join(root, "alias.bin"), "alias.bin")).toBeNull();
+    expect(warned).toEqual(["blob.bin", "alias.bin"]);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("refuses a link lattice that revisits skipped files past the entry cap", async () => {
+    const root = await tmp();
+    for (let i = 0; i < 5; i++) {
+      await write(root, `shared/${i}.bin`, Buffer.from([0x00, 0xff]));
+    }
+    await fs.mkdir(path.join(root, "links"));
+    for (let i = 0; i < 5; i++) {
+      await fs.symlink(path.join(root, "shared"), path.join(root, `links/${i}`));
+    }
+    const walk = (maxEntries: number) =>
+      new ContainedReader(root, () => {}, { ...labels, maxEntries }).walkInto(
+        new Map(),
+        path.join(root, "links"),
+        "links",
+      );
+
+    // 5 links + 5 files behind each of them.
+    await expect(walk(30)).resolves.toBeUndefined();
+    await expect(walk(29)).rejects.toThrow(/more than 29 entries/);
     await fs.rm(root, { recursive: true, force: true });
   });
 });
