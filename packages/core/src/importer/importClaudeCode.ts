@@ -15,6 +15,8 @@ import {
   type BuildClaudeCodeManifestOptions,
 } from "./buildClaudeCodeManifest.js";
 import type { ImportResult } from "./index.js";
+import type { ClaudeCodeWarning } from "./parseClaudeCode.js";
+import { ContainedReader, isInsideRoot } from "./containedReader.js";
 
 export { parseClaudeCode } from "./parseClaudeCode.js";
 export {
@@ -41,66 +43,73 @@ export type ImportClaudeCodeOptions = BuildClaudeCodeManifestOptions;
 // config importer maps — by name. Everything else is never even opened.
 const CONFIG_FILES = ["CLAUDE.md", "settings.json", "settings.local.json", ".mcp.json"];
 const CONFIG_DIRS = ["skills", "agents", "commands"];
-// Skip dependency/build noise that can live inside a skill directory.
-const SUBTREE_IGNORE = new Set([
-  ".git",
-  "node_modules",
-  ".DS_Store",
-  "__pycache__",
-  ".venv",
-]);
-const MAX_FILES = 5000;
-const MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Real directories a symlink in the import source may resolve into, beyond the
+ * source itself. The operator's own `~/.claude` is routinely symlinked into a
+ * dotfiles repo or project checkouts elsewhere under `$HOME`, so links from
+ * THAT tree may land anywhere in the home tree. Any other source — a project
+ * root, a cloned third-party repo, even one that lives under `$HOME` — gets
+ * no extra roots: its symlinks must stay inside it (#216).
+ */
+async function trustedLinkRoots(realRoot: string): Promise<string[]> {
+  const home = os.homedir();
+  const ownConfig = await fs.realpath(path.join(home, ".claude")).catch(() => null);
+  if (ownConfig === null || !isInsideRoot(ownConfig, realRoot)) return [];
+  const realHome = await fs.realpath(home).catch(() => null);
+  return realHome === null ? [] : [realHome];
+}
 
 /**
  * Read a Claude Code config dir into a forward-slash relative path map. Targeted
  * (not a full tree walk): reads the known config files + the skills/agents/
  * commands subtrees, at both the root (`~/.claude` layout) and under `.claude/`
  * (project layout). `.credentials.json` and runtime caches are never touched.
+ * Every read goes through `ContainedReader`: symlinks are followed only into
+ * the source itself (plus the home tree for the operator's own `~/.claude`),
+ * binary files are skipped, and the aggregate byte budget applies. The reader
+ * is returned so hook-script bundling reads under the same rules and budget.
  */
-async function readTree(root: string): Promise<Map<string, string>> {
+async function readTree(root: string): Promise<{
+  tree: Map<string, string>;
+  warnings: ClaudeCodeWarning[];
+  reader: ContainedReader;
+}> {
   const realRoot = await fs.realpath(root);
   const tree = new Map<string, string>();
-  let count = 0;
-
-  async function readFileInto(abs: string, rel: string): Promise<void> {
-    const stat = await fs.stat(abs).catch(() => null);
-    if (!stat?.isFile()) return;
-    if (stat.size > MAX_BYTES) return;
-    if (++count > MAX_FILES) {
-      throw new Error(
-        `Claude Code source has more than ${MAX_FILES} config files; refusing to import.`,
-      );
-    }
-    tree.set(rel, await fs.readFile(abs, "utf8"));
-  }
-
-  async function walkDir(absDir: string, relDir: string): Promise<void> {
-    const entries = await fs.readdir(absDir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (SUBTREE_IGNORE.has(entry.name)) continue;
-      const abs = path.join(absDir, entry.name);
-      const rel = `${relDir}/${entry.name}`;
-      const stat = await fs.stat(abs).catch(() => null); // resolves symlinks
-      if (stat?.isDirectory()) await walkDir(abs, rel);
-      else if (stat?.isFile()) await readFileInto(abs, rel);
-    }
-  }
+  const warnings: ClaudeCodeWarning[] = [];
+  const extraRoots = await trustedLinkRoots(realRoot);
+  const reader = new ContainedReader(
+    realRoot,
+    (source, message) => warnings.push({ source, message }),
+    {
+      sourceLabel: "Claude Code source",
+      rootLabel: "import root",
+      escapeNote:
+        extraRoots.length > 0
+          ? " (links out of your home directory are not followed)"
+          : " (links are followed outside the source only when importing your own ~/.claude)",
+      extraRoots,
+    },
+  );
 
   // base = "" for the ~/.claude layout; base = ".claude" for a project layout.
   for (const base of ["", ".claude"]) {
-    const absBase = base ? path.join(realRoot, base) : realRoot;
+    const absBase = base
+      ? await reader.containedDir(path.join(realRoot, base), base)
+      : realRoot;
+    if (absBase === null) continue;
     const prefix = base ? `${base}/` : "";
     for (const f of CONFIG_FILES) {
-      await readFileInto(path.join(absBase, f), `${prefix}${f}`);
+      const content = await reader.read(path.join(absBase, f), `${prefix}${f}`);
+      if (content !== null) tree.set(`${prefix}${f}`, content);
     }
     for (const d of CONFIG_DIRS) {
-      const absDir = path.join(absBase, d);
-      const dirStat = await fs.stat(absDir).catch(() => null);
-      if (dirStat?.isDirectory()) await walkDir(absDir, `${prefix}${d}`);
+      const absDir = await reader.containedDir(path.join(absBase, d), `${prefix}${d}`);
+      if (absDir !== null) await reader.walkInto(tree, absDir, `${prefix}${d}`);
     }
   }
-  return tree;
+  return { tree, warnings, reader };
 }
 
 /**
@@ -162,24 +171,24 @@ function extractScriptRef(
   return { interpreter, rawPath: toks[idx]!, trailingArgs: toks.slice(idx + 1) };
 }
 
-/** True when `abs` is lexically inside one of the allowed roots. */
-function isInsideAny(abs: string, roots: string[]): boolean {
-  return roots.some((root) => {
-    const rel = path.relative(root, abs);
-    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-  });
-}
-
 /**
  * Resolve a hook command to a bundled script body. Returns null (and may warn)
  * for a bare PATH binary, an unresolvable/relative path, a path OUTSIDE the
  * imported config tree / `~/.claude`, a missing/oversized/binary file, or a
  * script with no safe interpreter — in which case the importer keeps the
  * original command reference unchanged.
+ *
+ * The script is read through the import's own `ContainedReader`, so it obeys
+ * the same rules as every other file: its real target must be inside the
+ * import source (or, for the operator's own `~/.claude`, the home tree), it
+ * counts against the same file and byte budgets, and it must be UTF-8 text. A
+ * project or cloned repository therefore cannot bundle a script from
+ * `~/.claude` or elsewhere in the home directory by naming it in a hook.
  */
 async function resolveHookScript(
   command: string,
   rootDir: string,
+  reader: ContainedReader,
   warn: (message: string) => void,
 ): Promise<{
   content: string;
@@ -196,18 +205,17 @@ async function resolveHookScript(
   // Lexical guard: the declared command path must point inside the imported
   // tree or ~/.claude (blocks a `command: /etc/shadow.sh` outright).
   const lexicalRoots = [path.resolve(rootDir), path.join(os.homedir(), ".claude")];
-  if (!isInsideAny(abs, lexicalRoots)) {
+  if (!lexicalRoots.some((root) => isInsideRoot(root, abs))) {
     warn(
       `Hook command \`${command}\` references \`${ref.rawPath}\`, outside the imported config tree and ~/.claude — not bundled (kept as a reference).`,
     );
     return null;
   }
-  // Resolve symlinks and re-check the REAL target: hook files are commonly
-  // symlinked to a dotfiles repo (which lands under $HOME), so we must follow
-  // them — but the resolved target must still stay inside the tree / ~/.claude /
-  // $HOME AND remain a script file, so a symlink inside the tree can't redirect
-  // the read to a system file or a non-script secret (e.g. /etc/shadow,
-  // ~/.ssh/id_rsa). realpath ENOENT ⇒ the file doesn't exist.
+  // Hook files are commonly symlinked to a dotfiles repo, so the link is
+  // followed — but the REAL target must still be a script file (a link inside
+  // the tree must not turn `x.sh` into a read of a non-script secret), and the
+  // reader decides whether that target is inside an allowed root.
+  // realpath ENOENT ⇒ the file doesn't exist.
   const real = await fs.realpath(abs).catch(() => null);
   if (real == null) {
     warn(
@@ -215,22 +223,20 @@ async function resolveHookScript(
     );
     return null;
   }
-  const realRoots = [...lexicalRoots, os.homedir()];
-  if (!isInsideAny(real, realRoots) || !HOOK_SCRIPT_EXT_RE.test(real)) {
+  if (!HOOK_SCRIPT_EXT_RE.test(real)) {
     warn(
-      `Hook command \`${command}\` resolves to \`${real}\` (via symlink), outside your home tree or not a script — not bundled.`,
+      `Hook command \`${command}\` resolves to \`${real}\` (via symlink), which is not a script — not bundled.`,
     );
     return null;
   }
-  const stat = await fs.lstat(real); // `real` is fully resolved — no symlink left to follow
-  if (!stat.isFile()) return null;
-  if (stat.size > MAX_BYTES) return null;
-  const buf = await fs.readFile(real);
-  if (buf.includes(0)) {
-    warn(`Hook script \`${ref.rawPath}\` is not text — not bundled.`);
+  // The reader warns on its own for an escaping, oversized or non-text file.
+  const content = await reader.read(abs, ref.rawPath);
+  if (content === null) {
+    warn(
+      `Hook command \`${command}\`: the script \`${ref.rawPath}\` was not bundled — keeping the command reference (the hook may not run elsewhere).`,
+    );
     return null;
   }
-  const content = buf.toString("utf8");
   const ext = path.extname(abs) || ".sh";
   const interpreter =
     ref.interpreter ??
@@ -242,7 +248,7 @@ async function resolveHookScript(
   }
   // Positive notice: the full script body ships in the pack (secret hygiene).
   warn(
-    `Bundled hook script \`${ref.rawPath}\` (${stat.size} bytes) into the pack — its full contents will ship; review before publishing.`,
+    `Bundled hook script \`${ref.rawPath}\` (${Buffer.byteLength(content)} bytes) into the pack — its full contents will ship; review before publishing.`,
   );
   return {
     content,
@@ -257,13 +263,17 @@ export async function importClaudeCodeDir(
   rootDir: string,
   opts: ImportClaudeCodeOptions,
 ): Promise<ImportResult> {
-  const tree = await readTree(rootDir);
+  const { tree, warnings: readWarnings, reader } = await readTree(rootDir);
   const parsed = parseClaudeCode(tree);
+  parsed.warnings.unshift(...readWarnings);
+  // The reader keeps reporting into `readWarnings` while hook scripts are
+  // bundled below; everything past this mark is appended afterwards.
+  const treeWarningCount = readWarnings.length;
   // Resolve hook commands that point at real scripts and bundle their bodies, so
   // an installed hook runs on a fresh machine (#90). I/O lives here, not in the
   // pure parser; unresolvable commands keep their reference (warned).
   for (const hook of parsed.hooks) {
-    const resolved = await resolveHookScript(hook.command, rootDir, (message) =>
+    const resolved = await resolveHookScript(hook.command, rootDir, reader, (message) =>
       parsed.warnings.push({ source: "settings.json hooks", message }),
     );
     if (resolved) {
@@ -274,6 +284,7 @@ export async function importClaudeCodeDir(
       hook.scriptBaseName = resolved.baseName;
     }
   }
+  parsed.warnings.push(...readWarnings.slice(treeWarningCount));
   const { manifest, files, warnings } = buildClaudeCodeManifest(parsed, opts);
   const manifestYaml = stringify(manifest, { lineWidth: 0 });
   return {
