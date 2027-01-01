@@ -49,15 +49,30 @@ const CONFIG_DIRS = ["skills", "agents", "commands"];
  * source itself. The operator's own `~/.claude` is routinely symlinked into a
  * dotfiles repo or project checkouts elsewhere under `$HOME`, so links from
  * THAT tree may land anywhere in the home tree. Any other source — a project
- * root, a cloned third-party repo, even one that lives under `$HOME` — gets
- * no extra roots: its symlinks must stay inside it (#216).
+ * root, a cloned third-party repo, even one that lives under `$HOME` or inside
+ * `~/.claude` (a plugin marketplace clone, an installed skill) — gets no extra
+ * roots: its symlinks must stay inside it (#216).
  */
 async function trustedLinkRoots(realRoot: string): Promise<string[]> {
   const home = os.homedir();
   const ownConfig = await fs.realpath(path.join(home, ".claude")).catch(() => null);
-  if (ownConfig === null || !isInsideRoot(ownConfig, realRoot)) return [];
+  if (ownConfig === null || ownConfig !== realRoot) return [];
   const realHome = await fs.realpath(home).catch(() => null);
   return realHome === null ? [] : [realHome];
+}
+
+/** Where credentials live, relative to the home directory. */
+const CREDENTIAL_STORE_RE =
+  /^(\.(ssh|aws|azure|gnupg|kube|docker|password-store|netrc|npmrc|pypirc|pgpass|git-credentials)|\.config\/(gcloud|gh|op|hub)|\.local\/share\/keyrings|Library\/Keychains)(\/|$)/i;
+
+/**
+ * True for files that must never end up in a pack, whatever links to them. A
+ * skill installed into `~/.claude` is somebody else's content, and one relative
+ * link (`../../../.ssh/id_rsa`) would otherwise put a private key in the pack.
+ */
+function isCredentialStore(real: string, realHome: string): boolean {
+  if (/^\.credentials\.json$/i.test(path.basename(real))) return true;
+  return CREDENTIAL_STORE_RE.test(path.relative(realHome, real).split(path.sep).join("/"));
 }
 
 /**
@@ -79,6 +94,7 @@ async function readTree(root: string): Promise<{
   const tree = new Map<string, string>();
   const warnings: ClaudeCodeWarning[] = [];
   const extraRoots = await trustedLinkRoots(realRoot);
+  const realHome = await fs.realpath(os.homedir()).catch(() => os.homedir());
   const reader = new ContainedReader(
     realRoot,
     (source, message) => warnings.push({ source, message }),
@@ -90,6 +106,13 @@ async function readTree(root: string): Promise<{
           ? " (links out of your home directory are not followed)"
           : " (links are followed outside the source only when importing your own ~/.claude)",
       extraRoots,
+      isOffLimits: (real) => isCredentialStore(real, realHome),
+      // Like a bundled hook script: what ships from elsewhere is named.
+      onExternalLink: (source, real) =>
+        warnings.push({
+          source,
+          message: `\`${source}\` links out of the import source to \`${real}\` — its contents will ship in the pack; review before publishing.`,
+        }),
     },
   );
 

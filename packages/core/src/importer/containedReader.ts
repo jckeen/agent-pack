@@ -49,6 +49,10 @@ export interface ContainedReaderOptions {
    * the trees that config legitimately links to.
    */
   extraRoots?: readonly string[];
+  /** REAL paths that are never read, even inside an allowed root (credential stores). */
+  isOffLimits?: (real: string) => boolean;
+  /** Told once about every link that is followed out of the source itself. */
+  onExternalLink?: (rel: string, real: string) => void;
   /** Overrides `MAX_IMPORT_ENTRIES`. */
   maxEntries?: number;
 }
@@ -87,9 +91,10 @@ export class ContainedReader {
   /** Real paths already found not to be text; another link does not re-read them. */
   private readonly binaryPaths = new Set<string>();
   private readonly allowedRoots: string[];
+  private readonly externalLinks = new Set<string>();
 
   constructor(
-    realRoot: string,
+    private readonly realRoot: string,
     private readonly warn: ContainedReaderWarn,
     private readonly options: ContainedReaderOptions,
   ) {
@@ -105,6 +110,26 @@ export class ContainedReader {
       rel,
       `\`${rel}\` is a symlink escaping the ${this.options.rootLabel} — not read${this.options.escapeNote ?? ""}.`,
     );
+  }
+
+  /**
+   * Check the real target of `rel`: false (with a warning) when it may not be
+   * read. `isLink` says that `rel` itself is the link that leads there.
+   */
+  private admit(rel: string, real: string, isLink: boolean): boolean {
+    if (!this.isAllowed(real)) {
+      this.warnEscape(rel);
+      return false;
+    }
+    if (this.options.isOffLimits?.(real)) {
+      this.warn(rel, `\`${rel}\` leads to \`${real}\`, a credential store — not read.`);
+      return false;
+    }
+    if (isLink && !isInsideRoot(this.realRoot, real) && !this.externalLinks.has(rel)) {
+      this.externalLinks.add(rel);
+      this.options.onExternalLink?.(rel, real);
+    }
+    return true;
   }
 
   private warnBinary(rel: string): void {
@@ -125,10 +150,7 @@ export class ContainedReader {
     if (!lstat.isSymbolicLink() && !lstat.isDirectory()) return null;
     const real = await fs.realpath(abs).catch(() => null);
     if (real === null) return null;
-    if (!this.isAllowed(real)) {
-      this.warnEscape(rel);
-      return null;
-    }
+    if (!this.admit(rel, real, lstat.isSymbolicLink())) return null;
     const stat = await fs.stat(real).catch(() => null);
     return stat?.isDirectory() ? real : null;
   }
@@ -143,10 +165,11 @@ export class ContainedReader {
     const lstat = await fs.lstat(abs).catch(() => null);
     if (!lstat) return null;
     const real = await fs.realpath(abs).catch(() => null);
-    if (real === null || !this.isAllowed(real)) {
+    if (real === null) {
       this.warnEscape(rel);
       return null;
     }
+    if (!this.admit(rel, real, lstat.isSymbolicLink())) return null;
     const target = real;
     const stat = await fs.stat(target).catch(() => null);
     if (!stat?.isFile()) return null;
@@ -278,16 +301,17 @@ export class ContainedReader {
       if (!lstat) continue;
       if (lstat.isSymbolicLink()) {
         const real = await fs.realpath(abs).catch(() => null);
-        if (real === null || !this.isAllowed(real)) {
+        if (real === null) {
           this.warnEscape(rel);
           continue;
         }
         const realStat = await fs.stat(real).catch(() => null);
         if (realStat?.isDirectory()) {
+          if (!this.admit(rel, real, true)) continue;
           await this.walk(tree, real, rel, chain);
           continue;
         }
-        // A symlink to a contained file falls through to read() below.
+        // A symlink to a file falls through to read() below, which checks it.
       } else if (lstat.isDirectory()) {
         // Normalize to the real path so the cycle check is canonical even
         // when an ancestor was reached through an internal symlink.
