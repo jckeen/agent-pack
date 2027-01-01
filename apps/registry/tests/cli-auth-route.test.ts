@@ -102,6 +102,13 @@ describe("POST /api/cli/auth/init", () => {
     expect(typeof json.expiresAt).toBe("string");
   });
 
+  it("builds one clean address from a public URL with a trailing slash", async () => {
+    vi.stubEnv("NEXT_PUBLIC_REGISTRY_URL", "https://registry.example/");
+    const res = await authInit(jsonReq("https://x/api/cli/auth/init"));
+    vi.unstubAllEnvs();
+    expect((await res.json()).verificationUrl).toBe("https://registry.example/cli/auth");
+  });
+
   it("429s once the per-IP init budget (20/min) is exhausted", async () => {
     const ip = "203.0.113.7";
     let last: Response | undefined;

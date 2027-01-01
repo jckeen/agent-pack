@@ -16,12 +16,14 @@ const TOKEN = `agp_live_${"a".repeat(32)}`;
 let server: http.Server;
 let registry: string;
 let home: string;
+/** What the registry puts before `/cli/auth`; empty when it has no public address set. */
+let verificationBase: string | undefined;
 
 const responses: Record<string, () => unknown> = {
   "POST /api/cli/auth/init": () => ({
     deviceCode: "device",
     userCode: "AAAA-BBBB-CCCC-DDDD",
-    verificationUrl: `${registry}/cli/auth`,
+    verificationUrl: `${verificationBase ?? registry}/cli/auth`,
     expiresAt: new Date(Date.now() + 60_000).toISOString(),
     interval: 1,
   }),
@@ -69,6 +71,13 @@ describe("agentpack login", () => {
     expect(out).toContain("Logged in as octo");
     expect(out).not.toContain(TOKEN);
     expect(code).toBe(0);
+  });
+
+  it("prints a full address when the registry sends only the path", async () => {
+    verificationBase = "";
+    const { out } = await run(["login"]);
+    verificationBase = undefined;
+    expect(out).toContain(`Visit: ${registry}/cli/auth`);
   });
 });
 

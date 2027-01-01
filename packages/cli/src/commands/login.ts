@@ -45,11 +45,13 @@ export function registerLogin(program: Command): void {
           process.exit(1);
         }
         const init = (await initRes.json()) as InitResponse;
+        // A registry that doesn't know its own public address sends only the path.
+        const verificationUrl = new URL(init.verificationUrl, registry).href;
         console.log(pc.bold(`\nAgentPack CLI login`));
-        console.log(`Visit: ${pc.cyan(init.verificationUrl)}`);
+        console.log(`Visit: ${pc.cyan(verificationUrl)}`);
         console.log(`Enter code: ${pc.yellow(pc.bold(init.userCode))}`);
         console.log(pc.dim(`(expires ${init.expiresAt})`));
-        tryOpen(init.verificationUrl);
+        tryOpen(verificationUrl);
 
         const deadline = new Date(init.expiresAt).getTime();
         const interval = Math.max((init.interval || 5) * 1000, 1000);

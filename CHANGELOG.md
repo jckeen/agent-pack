@@ -4,7 +4,7 @@
 
 - The registry has a `/cli/auth` page: sign in with GitHub, type the code from your terminal, click Approve. A code is accepted once, in any letter case and with or without dashes, and the page can't be framed by another site ([#281](https://github.com/jckeen/agent-pack/issues/281)).
 - A first GitHub sign-in creates the user. It failed before because the required `github_id` and `username` columns were never filled.
-- `agentpack login` no longer crashes when the machine has no browser opener (servers, containers, and every Windows machine).
+- `agentpack login` no longer crashes when the machine has no browser opener (servers, containers, and every Windows machine), and prints a full address when the registry has no `NEXT_PUBLIC_REGISTRY_URL`.
 - `agentpack tokens …` says where to manage tokens when the registry answers 401, and the docs no longer present these commands as working ([#280](https://github.com/jckeen/agent-pack/issues/280)).
 - The `/tokens` page applies the same scope rules as `POST /api/tokens`, and revoking there takes effect at once on that server instance.
 
