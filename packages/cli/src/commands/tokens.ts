@@ -14,6 +14,20 @@ interface TokenRow {
   created_at: string;
 }
 
+/**
+ * The registry accepts token management only from a signed-in browser (#280), so
+ * point there instead of leaving the user with a bare 401.
+ */
+function exitWithHttpError(what: string, status: number, registry: string): never {
+  console.error(pc.red(`${what} → HTTP ${status}`));
+  if (status === 401) {
+    console.error(
+      `This registry only manages tokens from a signed-in browser: ${registry}/tokens`,
+    );
+  }
+  process.exit(1);
+}
+
 export function registerTokens(program: Command): void {
   const tokens = program
     .command("tokens")
@@ -34,8 +48,7 @@ export function registerTokens(program: Command): void {
         headers: { Authorization: `Bearer ${bearer}` },
       });
       if (!res.ok) {
-        console.error(pc.red(`/api/tokens → HTTP ${res.status}`));
-        process.exit(1);
+        exitWithHttpError("token list", res.status, registry);
       }
       const body = (await res.json()) as { tokens: TokenRow[] };
       if (body.tokens.length === 0) {
@@ -78,8 +91,7 @@ export function registerTokens(program: Command): void {
           body: JSON.stringify({ name: options.name, scopes }),
         });
         if (!res.ok) {
-          console.error(pc.red(`token create → HTTP ${res.status}`));
-          process.exit(1);
+          exitWithHttpError("token create", res.status, registry);
         }
         const body = (await res.json()) as {
           token: string;
@@ -111,8 +123,7 @@ export function registerTokens(program: Command): void {
         headers: { Authorization: `Bearer ${bearer}` },
       });
       if (!res.ok && res.status !== 204) {
-        console.error(pc.red(`revoke → HTTP ${res.status}`));
-        process.exit(1);
+        exitWithHttpError("token revoke", res.status, registry);
       }
       console.log(pc.green(`✓ Revoked ${tokenId}`));
     });

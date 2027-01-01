@@ -67,6 +67,13 @@ if [[ "$DB_STATUS" != "up" || "$R2_STATUS" != "up" ]]; then
 fi
 green "  ✓ registry up (db=$DB_STATUS, r2=$R2_STATUS)"
 
+LOGIN_CODE=$(curl -s -o /dev/null -w '%{http_code}' "$REGISTRY_URL/cli/auth" || echo "000")
+if [[ "$LOGIN_CODE" != "200" ]]; then
+  red "agentpack login page /cli/auth failed: HTTP $LOGIN_CODE"
+  exit 2
+fi
+green "  ✓ login page reachable (approve one \`agentpack login\` by hand before promotion)"
+
 note "▸ Step 2/6: build CLI"
 pnpm --filter @agentpack/core build >/dev/null
 pnpm --filter @agentpack/cli build >/dev/null

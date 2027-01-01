@@ -247,7 +247,7 @@ Rolling back when the most recent install was already uninstalled reports _nothi
 
 ### `agentpack login [--registry <url>]`
 
-Opens a browser to `<registry>/cli/auth`, runs the device-code flow, writes `~/.agentpack/credentials.json` with `0o600` perms.
+Opens a browser to `<registry>/cli/auth`, where you sign in and approve the code shown in your terminal, then writes `~/.agentpack/credentials.json` with `0o600` perms.
 
 ### `agentpack publish [path] [--sign] [--no-sign] [--registry <url>]`
 
@@ -255,7 +255,7 @@ Reads the manifest at `[path]` (default `AGENTPACK.yaml` in CWD), computes per-f
 
 ### `agentpack tokens list | create | revoke`
 
-`list` prints active tokens (masked); `create --name <n> --scopes <list>` mints a new API token; `revoke <id>` sets `revoked_at`.
+`list` prints active tokens (masked); `create --name <n> --scopes <list>` mints a new API token; `revoke <id>` sets `revoked_at`. The registry accepts these only from a signed-in browser, so they currently exit with HTTP 401 and point to `<registry>/tokens` ([#280](https://github.com/jckeen/agent-pack/issues/280)).
 
 ## Cache commands
 

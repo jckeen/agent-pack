@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 
-import { approveUserCode } from "@/lib/cli-auth-store";
+import { claimUserCode } from "@/lib/cli-auth-store";
 import { apiTokens, getDb, publisherMembers, publishers, users } from "@/lib/db";
 import { generateToken } from "@/lib/tokens";
 import { auth } from "@/lib/auth";
@@ -24,8 +24,8 @@ export async function POST(req: Request): Promise<Response> {
   // userCode's own entropy + short TTL is the primary guard.
   const rl = hit(`approve:${session.user.id}`, 10, 60_000);
   if (!rl.allowed) return tooManyRequests(rl);
-  const body = (await req.json().catch(() => null)) as { userCode?: string } | null;
-  if (!body?.userCode) {
+  const body = (await req.json().catch(() => null)) as { userCode?: unknown } | null;
+  if (typeof body?.userCode !== "string" || !body.userCode) {
     return NextResponse.json({ error: "missing_user_code" }, { status: 400 });
   }
   const db = getDb();
@@ -42,26 +42,31 @@ export async function POST(req: Request): Promise<Response> {
     .innerJoin(publishers, eq(publisherMembers.publisherId, publishers.id))
     .where(eq(publisherMembers.userId, session.user.id));
 
-  // Bind the freshly-generated token to the pending device-code FIRST. A bad
-  // (or guessed) userCode must NOT leave a live, never-delivered token behind:
-  // minting before validating accumulated one orphan publish-capable credential
-  // per failed approve. Only persist the token after the bind succeeds.
+  // Claim the code BEFORE saving a token. A bad (or guessed) userCode must NOT
+  // leave a live, never-delivered token behind: minting before validating
+  // accumulated one orphan publish-capable credential per failed approve.
   // (backend-architect H2 / security-reviewer device-auth)
-  const entry = approveUserCode(body.userCode, token, {
-    userId: session.user.id,
-    username: u[0]?.username ?? session.user.name ?? "user",
-    publisherSlugs: memberships.map((m) => m.slug),
-  });
-  if (!entry) {
+  const claim = claimUserCode(body.userCode);
+  if (!claim) {
     return NextResponse.json({ error: "invalid_user_code" }, { status: 404 });
   }
 
-  await db.insert(apiTokens).values({
+  try {
+    await db.insert(apiTokens).values({
+      userId: session.user.id,
+      name: "agentpack-cli",
+      tokenPrefix: prefix,
+      tokenSha256: sha256,
+      scopes: ["read:packs", "publish:packs"],
+    });
+  } catch (err) {
+    claim.release();
+    throw err;
+  }
+  claim.complete(token, {
     userId: session.user.id,
-    name: "agentpack-cli",
-    tokenPrefix: prefix,
-    tokenSha256: sha256,
-    scopes: ["read:packs", "publish:packs"],
+    username: u[0]?.username ?? session.user.name ?? "user",
+    publisherSlugs: memberships.map((m) => m.slug),
   });
 
   return new Response(null, { status: 204 });

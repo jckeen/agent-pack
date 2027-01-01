@@ -16,10 +16,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const _auth: { session: unknown } = { session: null };
 
-const _db: { configured: boolean; queue: unknown[][]; insertCount: number } = {
+const _db: {
+  configured: boolean;
+  queue: unknown[][];
+  insertCount: number;
+  insertError: Error | null;
+} = {
   configured: true,
   queue: [],
   insertCount: 0,
+  insertError: null,
 };
 
 function makeChain(result: unknown[]): Record<string, unknown> {
@@ -39,6 +45,7 @@ function fakeDb(): Record<string, unknown> {
   return {
     select: () => next(),
     insert: () => {
+      if (_db.insertError) throw _db.insertError;
       _db.insertCount += 1;
       return next();
     },
@@ -76,6 +83,7 @@ beforeEach(() => {
   _db.configured = true;
   _db.queue = [];
   _db.insertCount = 0;
+  _db.insertError = null;
 });
 
 afterEach(() => {
@@ -214,5 +222,65 @@ describe("POST /api/cli/auth/approve", () => {
       )
     ).json();
     expect(poll2.status).toBe("expired");
+  });
+
+  it("accepts a code typed in lowercase, without dashes", async () => {
+    const init = await (await authInit(jsonReq("https://x/api/cli/auth/init"))).json();
+    _auth.session = { user: { id: "typist" } };
+    const typed = ` ${init.userCode.toLowerCase().replaceAll("-", " ")} `;
+    const res = await authApprove(
+      jsonReq("https://x/api/cli/auth/approve", { userCode: typed }),
+    );
+    expect(res.status).toBe(204);
+  });
+
+  it("400s a user code that is not a string", async () => {
+    _auth.session = { user: { id: "u-type" } };
+    const res = await authApprove(
+      jsonReq("https://x/api/cli/auth/approve", { userCode: { a: 1 } }),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("approves a code once: a second account can't replace the first approval", async () => {
+    const init = await (await authInit(jsonReq("https://x/api/cli/auth/init"))).json();
+    const approveAs = (id: string): Promise<Response> => {
+      _auth.session = { user: { id, name: id } };
+      return authApprove(
+        jsonReq("https://x/api/cli/auth/approve", { userCode: init.userCode }),
+      );
+    };
+    expect((await approveAs("first")).status).toBe(204);
+    expect((await approveAs("second")).status).toBe(404);
+    expect(_db.insertCount).toBe(1);
+    const poll = await (
+      await authPoll(
+        jsonReq("https://x/api/cli/auth/poll", { deviceCode: init.deviceCode }),
+      )
+    ).json();
+    expect(poll.user.id).toBe("first");
+  });
+
+  it("never hands out a token that failed to save, and lets the user retry", async () => {
+    const init = await (await authInit(jsonReq("https://x/api/cli/auth/init"))).json();
+    _auth.session = { user: { id: "u-retry" } };
+    const approve = (): Promise<Response> =>
+      authApprove(jsonReq("https://x/api/cli/auth/approve", { userCode: init.userCode }));
+    const pollStatus = async (): Promise<string> =>
+      (
+        await (
+          await authPoll(
+            jsonReq("https://x/api/cli/auth/poll", { deviceCode: init.deviceCode }),
+          )
+        ).json()
+      ).status;
+
+    _db.insertError = new Error("db down");
+    await expect(approve()).rejects.toThrow("db down");
+    expect(await pollStatus()).toBe("pending");
+
+    _db.insertError = null;
+    expect((await approve()).status).toBe(204);
+    expect(await pollStatus()).toBe("complete");
   });
 });

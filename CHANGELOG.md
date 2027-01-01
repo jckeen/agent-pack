@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-31 — `agentpack login` can be completed
+
+- The registry has a `/cli/auth` page: sign in with GitHub, type the code from your terminal, click Approve. A code is accepted once, in any letter case and with or without dashes, and the page can't be framed by another site ([#281](https://github.com/jckeen/agent-pack/issues/281)).
+- A first GitHub sign-in creates the user. It failed before because the required `github_id` and `username` columns were never filled.
+- `agentpack login` no longer crashes when the machine has no browser opener (servers, containers, and every Windows machine).
+- `agentpack tokens …` says where to manage tokens when the registry answers 401, and the docs no longer present these commands as working ([#280](https://github.com/jckeen/agent-pack/issues/280)).
+
 ## 2026-12-31 — Registry database can be provisioned
 
 - The registry schema applies to a real PostgreSQL server. The `packs.search` column used `array_to_string`, which Postgres rejects in a generated column, so both `db:push` and the migration files stopped at `CREATE TABLE "packs"`. Search results are unchanged, apart from a tag that starts with `~`, which is now found without the `~`. No database can exist from the old files, so they are corrected in place ([#300](https://github.com/jckeen/agent-pack/issues/300)).

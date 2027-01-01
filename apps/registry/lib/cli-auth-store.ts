@@ -8,16 +8,17 @@ import { randomBytes } from "node:crypto";
 
 const TTL_MS = 15 * 60 * 1000;
 
+interface ApprovingUser {
+  userId: string;
+  username: string;
+  publisherSlugs: string[];
+}
+
 interface DeviceCodeEntry {
   deviceCode: string;
   userCode: string;
   expiresAt: number;
-  approvedTokenForUser?: {
-    token: string;
-    userId: string;
-    username: string;
-    publisherSlugs: string[];
-  };
+  approvedTokenForUser?: ApprovingUser & { token: string };
 }
 
 const byDeviceCode = new Map<string, DeviceCodeEntry>();
@@ -53,23 +54,44 @@ export function createDeviceCode(): DeviceCodeEntry {
   return entry;
 }
 
-export function approveUserCode(
-  userCode: string,
-  token: string,
-  user: { userId: string; username: string; publisherSlugs: string[] },
-): DeviceCodeEntry | null {
+/**
+ * Canonical form of a typed user code, or null if it can't be one. People type
+ * the code by hand, so case, spaces and dashes don't matter.
+ */
+function normalizeUserCode(input: string): string | null {
+  const hex = input.replace(/[\s-]/g, "").toUpperCase();
+  if (!/^[0-9A-F]{16}$/.test(hex)) return null;
+  return hex.match(/.{4}/g)!.join("-");
+}
+
+export interface UserCodeClaim {
+  /** Hand the token to the waiting CLI. */
+  complete(token: string, user: ApprovingUser): void;
+  /** Undo the claim so the code can be approved again. */
+  release(): void;
+}
+
+/**
+ * Take a pending user code out of circulation. Each code can be claimed once:
+ * a second approval, from the same account or another, gets null. Claiming
+ * before the token is saved means the CLI never receives a token that failed to
+ * save, and a wrong code never creates one.
+ */
+export function claimUserCode(input: string): UserCodeClaim | null {
   gc();
-  const deviceCode = byUserCode.get(userCode);
-  if (!deviceCode) return null;
-  const entry = byDeviceCode.get(deviceCode);
+  const userCode = normalizeUserCode(input);
+  const deviceCode = userCode && byUserCode.get(userCode);
+  const entry = deviceCode && byDeviceCode.get(deviceCode);
   if (!entry) return null;
-  entry.approvedTokenForUser = {
-    token,
-    userId: user.userId,
-    username: user.username,
-    publisherSlugs: user.publisherSlugs,
+  byUserCode.delete(entry.userCode);
+  return {
+    complete(token, user) {
+      entry.approvedTokenForUser = { token, ...user };
+    },
+    release() {
+      byUserCode.set(entry.userCode, entry.deviceCode);
+    },
   };
-  return entry;
 }
 
 export function pollDeviceCode(deviceCode: string):

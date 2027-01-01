@@ -13,6 +13,7 @@ import {
   publishers,
 } from "./db";
 import { validateRegistryAuthEnv } from "./auth-env";
+import { githubProfileToUser } from "./github-profile";
 
 /**
  * NextAuth v5 (beta-31) configuration. GitHub OAuth is the only provider in
@@ -93,6 +94,7 @@ function buildAuth(): AuthSurface {
       GitHub({
         clientId: authEnv.githubId,
         clientSecret: authEnv.githubSecret,
+        profile: githubProfileToUser,
       }),
     ],
     secret: authEnv.authSecret,

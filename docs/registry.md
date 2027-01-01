@@ -105,8 +105,12 @@ with the Drizzle adapter (`@auth/drizzle-adapter@1.11.2`).
 | Flow                                                      | Surface                                                                                      |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | GitHub OAuth sign-in (web)                                | `/api/auth/signin` (NextAuth)                                                                |
-| CLI device-code login                                     | `/api/cli/auth/init` → user signs in on web → `/api/cli/auth/approve` → `/api/cli/auth/poll` |
+| CLI device-code login                                     | `/api/cli/auth/init` → user signs in and approves on `/cli/auth` → `/api/cli/auth/approve` → `/api/cli/auth/poll` |
 | Bearer-token auth (CLI publish, install of private packs) | `Authorization: Bearer agp_live_...` against `/api/publish/...`, `/api/me`, etc.             |
+
+Pending device codes are held in the memory of one server process
+(`lib/cli-auth-store.ts`). With more than one instance, the approval or the poll can
+reach an instance that never saw the code, and the login then reports an expired code.
 
 ### Token format
 
