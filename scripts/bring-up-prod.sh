@@ -137,8 +137,8 @@ After clicking "Register application", you'll get a Client ID and a
 EOF
 echo
 read -r -p "NEXT_PUBLIC_REGISTRY_URL (e.g. https://agentpack.dev): " REGISTRY_URL
-read -r -p "AUTH_GITHUB_ID: " AUTH_GITHUB_ID
-read -r -p "AUTH_GITHUB_SECRET (input hidden): " -s AUTH_GITHUB_SECRET
+read -r -p "GITHUB_ID: " GITHUB_ID
+read -r -p "GITHUB_SECRET (input hidden): " -s GITHUB_SECRET
 echo
 AUTH_SECRET=$(openssl rand -hex 32)
 green "Generated AUTH_SECRET: ${AUTH_SECRET:0:8}... (full value will be set in Vercel)"
@@ -162,8 +162,8 @@ set_env() {
 set_env DATABASE_URL "$DATABASE_URL"
 set_env AUTH_SECRET "$AUTH_SECRET"
 set_env NEXT_PUBLIC_REGISTRY_URL "$REGISTRY_URL"
-set_env AUTH_GITHUB_ID "$AUTH_GITHUB_ID"
-set_env AUTH_GITHUB_SECRET "$AUTH_GITHUB_SECRET"
+set_env GITHUB_ID "$GITHUB_ID"
+set_env GITHUB_SECRET "$GITHUB_SECRET"
 set_env R2_ENDPOINT "$R2_ENDPOINT"
 set_env R2_BUCKET "$R2_BUCKET"
 set_env R2_ACCESS_KEY_ID "$R2_ACCESS_KEY_ID"

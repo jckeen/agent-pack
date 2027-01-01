@@ -23,7 +23,9 @@ migrations/
 ## Scripts
 
 - `pnpm --filter @agentpack/db build` — compile TS
-- `pnpm --filter @agentpack/db test` — run unit tests (no live DB needed)
+- `pnpm --filter @agentpack/db test` — run unit tests (no live DB needed). Set
+  `AGENTPACK_TEST_DATABASE_URL` to a server where the role may create databases to also
+  apply the migrations to a real Postgres; CI always does
 - `pnpm --filter @agentpack/db db:generate` — emit migration from schema diff
 - `pnpm --filter @agentpack/db db:push` — apply schema to `DATABASE_URL`
 - `pnpm --filter @agentpack/db db:studio` — Drizzle Studio

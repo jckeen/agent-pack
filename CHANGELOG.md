@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-31 — Registry database can be provisioned
+
+- The registry schema applies to a real PostgreSQL server. The `packs.search` column used `array_to_string`, which Postgres rejects in a generated column, so both `db:push` and the migration files stopped at `CREATE TABLE "packs"`. Search results are unchanged, apart from a tag that starts with `~`, which is now found without the `~`. No database can exist from the old files, so they are corrected in place ([#300](https://github.com/jckeen/agent-pack/issues/300)).
+- `pnpm seed:import` runs again; it failed on a missing `@agentpack/db` module.
+- `scripts/bring-up-prod.sh` sets `GITHUB_ID` and `GITHUB_SECRET`, the names the registry reads. It set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, and the registry refused to start.
+- CI applies the migrations and the seed import to Postgres 16.
+
 ## 2026-10-01 — Registry CSRF guard on every session write
 
 - The Origin / `Sec-Fetch-Site` / JSON-content-type guard that protected the admin status route now lives in `apps/registry/lib/csrf.ts` and also covers `POST /api/cli/auth/approve`, `POST /api/tokens`, and `DELETE /api/tokens/[id]` ([#268](https://github.com/jckeen/agent-pack/issues/268)). A `text/plain` body is rejected: `req.json()` parses it regardless of the declared type, and a cross-origin form can send it.

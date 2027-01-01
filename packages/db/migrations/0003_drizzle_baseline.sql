@@ -120,7 +120,7 @@ CREATE TABLE "packs" (
 	"tags" text[] DEFAULT '{}'::text[] NOT NULL,
 	"latest_version_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"search" "tsvector" GENERATED ALWAYS AS (setweight(to_tsvector('english', coalesce(name,'')), 'A') || setweight(to_tsvector('english', coalesce(description,'')), 'B') || setweight(to_tsvector('english', array_to_string(coalesce(tags,'{}'),' ')), 'C')) STORED
+	"search" "tsvector" GENERATED ALWAYS AS (setweight(to_tsvector('english', coalesce(name,'')), 'A') || setweight(to_tsvector('english', coalesce(description,'')), 'B') || setweight(to_tsvector('english', array_to_tsvector(array_remove(array_remove(coalesce(tags,'{}'),null),''))::text), 'C')) STORED
 );
 --> statement-breakpoint
 CREATE TABLE "publisher_members" (
