@@ -26,6 +26,7 @@ import {
 import { isCredentialFreeHttpUrl } from "../adapters/commandGate.js";
 import { invalidChatMcpFields } from "../adapters/mcpValidation.js";
 import {
+  hasFile,
   packSourceRealPaths,
   prepareOutDir,
   removeManagedPaths,
@@ -39,6 +40,10 @@ const CHAT_MANAGED_PATHS = [
   "project-instructions.md",
   "README.md",
 ];
+
+/** First line of the README every bundle carries (see `readme`). */
+const README_TITLE_SUFFIX = " — Claude Chat install";
+const README_TITLE_RE = new RegExp(`^# .*${README_TITLE_SUFFIX}\\r?\\n`);
 
 export interface ExportChatOptions {
   /** Path to the pack directory or AGENTPACK.yaml file. */
@@ -219,7 +224,12 @@ export async function exportChat(options: ExportChatOptions): Promise<ExportChat
   // The bundle's own outputs are replaced wholesale (#216): a narrower
   // re-export must not keep the wider profile's skill ZIPs or connectors.
   const { realOut } = await prepareOutDir(outDir);
-  await removeManagedPaths(realOut, CHAT_MANAGED_PATHS, await packSourceRealPaths(loaded));
+  await removeManagedPaths(
+    realOut,
+    CHAT_MANAGED_PATHS,
+    await packSourceRealPaths(loaded),
+    (dir) => hasFile(dir, "README.md", (text) => README_TITLE_RE.test(text)),
+  );
   const written: string[] = [];
   for (const file of pending) {
     await writeContainedFile(realOut, file.relPath, file.content);
@@ -708,7 +718,7 @@ function readme(
   const native = skills.filter((s) => s.kind === "native");
   const onInvoke = skills.filter((s) => s.kind === "on-invoke");
   const lines: string[] = [
-    `# ${m.name} — Claude Chat install`,
+    `# ${m.name}${README_TITLE_SUFFIX}`,
     "",
     `> ${m.description}`,
     "",

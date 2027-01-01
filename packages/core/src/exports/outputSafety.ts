@@ -115,14 +115,19 @@ export async function packSourceRealPaths(loaded: {
  *    (it would redirect the write outside outDir);
  *  - a managed path that contains, or sits inside, one of `sourcePaths` is
  *    refused — exporting into the pack's own directory must not delete the
- *    atoms the pack is built from.
+ *    atoms the pack is built from;
+ *  - managed paths are only replaced when `isPreviousExport` recognizes the
+ *    directory as an earlier export. Names like `hooks/` or `README.md` are
+ *    just as likely to be the user's own, and those must not be deleted.
  */
 export async function removeManagedPaths(
   realOut: string,
   managedPaths: readonly string[],
-  sourcePaths: readonly string[] = [],
+  sourcePaths: readonly string[],
+  isPreviousExport: (realOut: string) => Promise<boolean>,
 ): Promise<void> {
   const doomed: string[] = [];
+  const present: string[] = [];
   for (const rel of managedPaths) {
     const abs = path.join(realOut, rel);
     const lstat = await fs.lstat(abs).catch((err: NodeJS.ErrnoException) => {
@@ -144,10 +149,27 @@ export async function removeManagedPaths(
       );
     }
     doomed.push(abs);
+    present.push(`\`${rel}\``);
+  }
+  if (doomed.length > 0 && !(await isPreviousExport(realOut))) {
+    throw new Error(
+      `Refusing to export: this export replaces ${present.join(", ")} in the output directory, which does not look like an earlier export of the same kind. Choose an empty output directory, or move those paths away first.`,
+    );
   }
   for (const abs of doomed) {
     await fs.rm(abs, { recursive: true, force: true });
   }
+}
+
+/** True when `rel` under `realOut` is a regular file whose text satisfies `test`. */
+export async function hasFile(
+  realOut: string,
+  rel: string,
+  test: (text: string) => boolean = () => true,
+): Promise<boolean> {
+  const abs = path.join(realOut, rel);
+  const lstat = await fs.lstat(abs).catch(() => null);
+  return lstat?.isFile() === true && test(await fs.readFile(abs, "utf8"));
 }
 
 /**
@@ -231,6 +253,13 @@ export async function writeContainedFile(
   if (existing?.isSymbolicLink()) {
     throw new Error(`Refusing to write through a symlink at ${relPath}`);
   }
+  // Opening a FIFO for writing would wait forever for a reader.
+  if (existing && !existing.isFile()) {
+    throw new Error(`Refusing to write ${relPath}: it exists and is not a regular file.`);
+  }
+  // A hard link shares its content with a file that may be outside outDir:
+  // replace the entry rather than the content.
+  if (existing && existing.nlink > 1) await fs.unlink(target);
   // O_NOFOLLOW refuses a symlink that appears at the file path after the
   // lstat. No O_TRUNC: nothing is modified until the handle is verified.
   const handle = await fs.open(

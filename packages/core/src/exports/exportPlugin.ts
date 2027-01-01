@@ -18,6 +18,7 @@ import {
 } from "../skills/agentskills.js";
 import {
   assertNoPathConflicts,
+  hasFile,
   packSourceRealPaths,
   prepareOutDir,
   removeManagedPaths,
@@ -50,7 +51,6 @@ const MISSING_BODY_WARNING_PATTERNS = [
   /not found at `/i,
 ];
 
-/** A freshly-created plugin output file. */
 /** Every path `toPluginFiles` can emit a component under. */
 const PLUGIN_MANAGED_PATHS = [
   ".claude-plugin",
@@ -61,6 +61,7 @@ const PLUGIN_MANAGED_PATHS = [
   ".mcp.json",
 ];
 
+/** A freshly-created plugin output file. */
 function mk(filePath: string, content: string): AdapterOutputFile {
   return { path: filePath, content, action: "create" };
 }
@@ -136,6 +137,7 @@ export async function exportPlugin(
     realOut,
     PLUGIN_MANAGED_PATHS,
     await packSourceRealPaths(loaded),
+    (dir) => hasFile(dir, ".claude-plugin/plugin.json"),
   );
   const written: string[] = [];
   for (const file of pluginFiles) {

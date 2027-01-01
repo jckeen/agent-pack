@@ -11,6 +11,7 @@ import { renderSkillMd } from "../skills/agentskills.js";
 import { guidanceSkillName } from "./exportPlugin.js";
 import {
   assertNoPathConflicts,
+  hasFile,
   packSourceRealPaths,
   prepareOutDir,
   removeManagedPaths,
@@ -127,6 +128,7 @@ export async function exportAgentPlugin(
     realOut,
     ["plugin.json", "mcp.json", "skills", AGENTPACK_EXTENSION_NAMESPACE],
     await packSourceRealPaths(loaded),
+    (dir) => hasFile(dir, "plugin.json"),
   );
 
   const written: string[] = [];
