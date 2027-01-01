@@ -197,7 +197,8 @@ describe("exportPlugin hook script paths (#287)", () => {
 
   it("runs the bundled script from the plugin, with no copy in the project", async () => {
     const pack = await tmp();
-    const out = await tmp();
+    // As under a home directory such as `C:/Users/Jo Doe`.
+    const out = path.join(await tmp(), "a plugin");
     const project = await tmp();
     await fs.cp(SYNC_CHECK, pack, { recursive: true });
     await fs.writeFile(
@@ -218,14 +219,14 @@ describe("exportPlugin hook script paths (#287)", () => {
     expect(run.stderr).toBe("");
     expect(run.stdout).toBe("HOOK_RAN\n");
     expect(run.status).toBe(2);
-    for (const dir of [pack, out, project])
+    for (const dir of [pack, path.dirname(out), project])
       await fs.rm(dir, { recursive: true, force: true });
   });
 
   it.each([
     [
       "sh $CLAUDE_PROJECT_DIR/.claude/hooks/sync-check.sh --quiet",
-      "sh ${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh --quiet",
+      'sh "${CLAUDE_PLUGIN_ROOT}"/hooks/sync-check.sh --quiet',
     ],
     [
       'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/sync-check.sh"',
@@ -237,7 +238,11 @@ describe("exportPlugin hook script paths (#287)", () => {
     ],
     [
       "sh ${CLAUDE_PROJECT_DIR}/.claude/hooks/sync-check.sh --project ${CLAUDE_PROJECT_DIR}",
-      "sh ${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh --project ${CLAUDE_PROJECT_DIR}",
+      'sh "${CLAUDE_PLUGIN_ROOT}"/hooks/sync-check.sh --project ${CLAUDE_PROJECT_DIR}',
+    ],
+    [
+      `sh "$CLAUDE_PROJECT_DIR/.claude/hooks/sync-check.sh" $CLAUDE_PROJECT_DIR/.claude/hooks/sync-check.sh`,
+      `sh "\${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh" "\${CLAUDE_PLUGIN_ROOT}"/hooks/sync-check.sh`,
     ],
   ])("rewrites %s", async (command, expected) => {
     const { emitted, warnings } = await exportWithCommand(command);
@@ -251,6 +256,16 @@ describe("exportPlugin hook script paths (#287)", () => {
     const { emitted, warnings } = await exportWithCommand(command);
     expect(emitted).toBe(command);
     expect(warnings).toContain("`.claude/hooks/sync-check.sh.local`");
+    expect(warnings).not.toContain("names the bundled");
+  });
+
+  it.each([
+    "sh .claude/hooks/sync-check.sh",
+    "sh ${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/sync-check.sh",
+  ])("reports %s, which it can't point at the plugin", async (command) => {
+    const { emitted, warnings } = await exportWithCommand(command);
+    expect(emitted).toBe(command);
+    expect(warnings).toContain("names the bundled `.claude/hooks/sync-check.sh`");
   });
 });
 

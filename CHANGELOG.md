@@ -3,7 +3,7 @@
 ## 2026-12-31 — Bundled hook scripts run from a plugin install
 
 - `agentpack pack plugin` points hook commands at the scripts inside the plugin (`${CLAUDE_PLUGIN_ROOT}/hooks/…`) instead of `${CLAUDE_PROJECT_DIR}/.claude/hooks/…`, which a plugin install never creates. Claude Code ignored the resulting "No such file" error, so a guard hook installed this way never ran. Plugins already exported from a pack with bundled hook scripts need to be exported again ([#287](https://github.com/jckeen/agent-pack/issues/287)).
-- `pack plugin` now prints the plan's warnings, as `pack agent-plugin` already did, including one for a hook command that depends on a project file the plugin does not ship.
+- `pack plugin` now prints the plan's warnings, as `pack agent-plugin` already did, including one for a hook command that depends on a project file the plugin does not ship, and one for a command that names the bundled script in a form that can't be rewritten (`sh .claude/hooks/x.sh`).
 - `--scope user` also rewrites hook commands that quote only the variable (`"$CLAUDE_PROJECT_DIR"/.claude/hooks/…`); they previously kept pointing into the current project.
 
 ## 2026-10-01 — Registry CSRF guard on every session write

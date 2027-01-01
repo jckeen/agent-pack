@@ -26,16 +26,34 @@ export function rewriteHookPathsForPlugin(
   // Longest first, so `hooks/a b.sh` wins over `hooks/a`.
   const shipped = [...pluginPaths].sort((a, b) => b.length - a.length);
 
-  const rewriteCommand = (command: string): string =>
-    command.replace(PROJECT_CONFIG_REF, (match, quote: string, offset: number) => {
-      const rest = command.slice(offset + match.length);
-      const file = shipped.find((p) => rest.startsWith(p) && endsToken(rest[p.length]));
-      if (file !== undefined) return `\${CLAUDE_PLUGIN_ROOT}${quote}/`;
+  const rewriteCommand = (command: string): string => {
+    const reported = warnings.length;
+    const rewritten = command.replace(
+      PROJECT_CONFIG_REF,
+      (match, quote: string, offset: number) => {
+        const rest = command.slice(offset + match.length);
+        const file = shipped.find((p) => rest.startsWith(p) && endsToken(rest[p.length]));
+        if (file !== undefined) {
+          // The plugin directory is under the user's home, which can have a space in it.
+          return isQuoted(command, offset)
+            ? `\${CLAUDE_PLUGIN_ROOT}${quote}/`
+            : `"\${CLAUDE_PLUGIN_ROOT}"/`;
+        }
+        warnings.push(
+          `Hook command \`${command}\` uses \`.claude/${/^[^\s"']*/.exec(rest)![0]}\` in the project, which this plugin does not include. The hook fails wherever that file is missing. Bundle the script with \`handler.script_path\`.`,
+        );
+        return match;
+      },
+    );
+    // Such as `sh .claude/hooks/x.sh`: the directory it is relative to is unknown.
+    const missed = shipped.find((p) => rewritten.includes(`.claude/${p}`));
+    if (missed !== undefined && warnings.length === reported) {
       warnings.push(
-        `Hook command \`${command}\` uses \`.claude/${/^[^\s"']*/.exec(rest)![0]}\` in the project, which this plugin does not include. The hook fails wherever that file is missing. Bundle the script with \`handler.script_path\`.`,
+        `Hook command \`${command}\` names the bundled \`.claude/${missed}\` in a form that can't be pointed at the plugin's copy, so the hook fails from a plugin install. Write it as \`\${CLAUDE_PROJECT_DIR}/.claude/${missed}\`.`,
       );
-      return match;
-    });
+    }
+    return rewritten;
+  };
 
   const visit = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(visit);
@@ -55,4 +73,16 @@ export function rewriteHookPathsForPlugin(
 
 function endsToken(char: string | undefined): boolean {
   return char === undefined || /[\s"';&|<>()]/.test(char);
+}
+
+/** Whether the shell is inside quotes at *offset*. */
+function isQuoted(command: string, offset: number): boolean {
+  let open = "";
+  for (let i = 0; i < offset; i++) {
+    const char = command[i]!;
+    if (char === "\\" && open !== "'") i++;
+    else if (open) open = char === open ? "" : open;
+    else if (char === '"' || char === "'") open = char;
+  }
+  return open !== "";
 }
