@@ -1,4 +1,3 @@
-import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { zipSync, strToU8 } from "fflate";
 import { parse as parseYaml } from "yaml";
@@ -26,6 +25,25 @@ import {
 } from "../skills/agentskills.js";
 import { isCredentialFreeHttpUrl } from "../adapters/commandGate.js";
 import { invalidChatMcpFields } from "../adapters/mcpValidation.js";
+import {
+  hasFile,
+  packSourceRealPaths,
+  prepareOutDir,
+  removeManagedPaths,
+  writeContainedFile,
+} from "./outputSafety.js";
+
+/** Everything `exportChat` writes — replaced on every export. */
+const CHAT_MANAGED_PATHS = [
+  "skills",
+  "connectors.json",
+  "project-instructions.md",
+  "README.md",
+];
+
+/** First line of the README every bundle carries (see `readme`). */
+const README_TITLE_SUFFIX = " — Claude Chat install";
+const README_TITLE_RE = new RegExp(`^# .*${README_TITLE_SUFFIX}\\r?\\n`);
 
 export interface ExportChatOptions {
   /** Path to the pack directory or AGENTPACK.yaml file. */
@@ -143,15 +161,13 @@ export async function exportChat(options: ExportChatOptions): Promise<ExportChat
     onlyAtoms: options.onlyAtoms,
   });
 
+  // Everything is compiled in memory first. Nothing in the output directory
+  // is touched until every atom has been read and rendered, so a source that
+  // fails to compile leaves the previous bundle as it was.
   const outDir = path.resolve(options.outDir);
-  await fs.mkdir(outDir, { recursive: true });
-  const written: string[] = [];
-
+  const pending: Array<{ relPath: string; content: string | Uint8Array }> = [];
   const write = async (relPath: string, content: string | Uint8Array) => {
-    const abs = path.join(outDir, relPath);
-    await fs.mkdir(path.dirname(abs), { recursive: true });
-    await fs.writeFile(abs, content);
-    written.push(relPath);
+    pending.push({ relPath, content });
   };
 
   // ---------- 1. Skill ZIPs ----------
@@ -204,6 +220,21 @@ export async function exportChat(options: ExportChatOptions): Promise<ExportChat
   );
   const readmeContent = readme(loaded.manifest, profile, skills, connectors, report);
   await write("README.md", readmeContent);
+
+  // The bundle's own outputs are replaced wholesale (#216): a narrower
+  // re-export must not keep the wider profile's skill ZIPs or connectors.
+  const { realOut } = await prepareOutDir(outDir);
+  await removeManagedPaths(
+    realOut,
+    CHAT_MANAGED_PATHS,
+    await packSourceRealPaths(loaded),
+    (dir) => hasFile(dir, "README.md", (text) => README_TITLE_RE.test(text)),
+  );
+  const written: string[] = [];
+  for (const file of pending) {
+    await writeContainedFile(realOut, file.relPath, file.content);
+    written.push(file.relPath);
+  }
 
   return {
     outDir,
@@ -687,7 +718,7 @@ function readme(
   const native = skills.filter((s) => s.kind === "native");
   const onInvoke = skills.filter((s) => s.kind === "on-invoke");
   const lines: string[] = [
-    `# ${m.name} — Claude Chat install`,
+    `# ${m.name}${README_TITLE_SUFFIX}`,
     "",
     `> ${m.description}`,
     "",
