@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-31 — Bundled hook scripts run from a plugin install
+
+- `agentpack pack plugin` points hook commands at the scripts inside the plugin (`${CLAUDE_PLUGIN_ROOT}/hooks/…`) instead of `${CLAUDE_PROJECT_DIR}/.claude/hooks/…`, which a plugin install never creates. Claude Code ignored the resulting "No such file" error, so a guard hook installed this way never ran. Plugins already exported from a pack with bundled hook scripts need to be exported again ([#287](https://github.com/jckeen/agent-pack/issues/287)).
+- `pack plugin` now prints the plan's warnings, as `pack agent-plugin` already did, including one for a hook command that depends on a project file the plugin does not ship.
+- `--scope user` also rewrites hook commands that quote only the variable (`"$CLAUDE_PROJECT_DIR"/.claude/hooks/…`); they previously kept pointing into the current project.
+
 ## 2026-10-01 — Registry CSRF guard on every session write
 
 - The Origin / `Sec-Fetch-Site` / JSON-content-type guard that protected the admin status route now lives in `apps/registry/lib/csrf.ts` and also covers `POST /api/cli/auth/approve`, `POST /api/tokens`, and `DELETE /api/tokens/[id]` ([#268](https://github.com/jckeen/agent-pack/issues/268)). A `text/plain` body is rejected: `req.json()` parses it regardless of the declared type, and a cross-origin form can send it.

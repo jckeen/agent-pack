@@ -109,7 +109,11 @@ export function mapClaudeCodeOutputToUserScope(file: { path: string; content: st
   if (p.startsWith(".claude/")) p = p.slice(".claude/".length);
   let content = file.content;
   if (p === "settings.json") {
-    content = content.replace(/\$\{?CLAUDE_PROJECT_DIR\}?\/\.claude\//g, "$HOME/.claude/");
+    // The content is JSON, so the closing quote of `"$CLAUDE_PROJECT_DIR"/…` is `\"`.
+    content = content.replace(
+      /\$\{?CLAUDE_PROJECT_DIR\}?((?:\\")?)\/\.claude\//g,
+      (_match, quote: string) => `$HOME${quote}/.claude/`,
+    );
   }
   return { path: p, content };
 }

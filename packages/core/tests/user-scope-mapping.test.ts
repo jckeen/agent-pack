@@ -223,6 +223,20 @@ describe("mapGenericOutputToUserScope", () => {
   });
 });
 
+describe("mapOutputToUserScope claude-code hook commands", () => {
+  it.each([
+    ["sh ${CLAUDE_PROJECT_DIR}/.claude/hooks/a.sh", "sh $HOME/.claude/hooks/a.sh"],
+    ['sh "$CLAUDE_PROJECT_DIR/.claude/hooks/a.sh"', 'sh "$HOME/.claude/hooks/a.sh"'],
+    ['sh "$CLAUDE_PROJECT_DIR"/.claude/hooks/a.sh', 'sh "$HOME"/.claude/hooks/a.sh'],
+  ])("points %s at the user config dir", (command, expected) => {
+    const mapped = mapOutputToUserScope("claude-code", {
+      path: ".claude/settings.json",
+      content: JSON.stringify({ command }),
+    });
+    expect(JSON.parse(mapped.content)).toEqual({ command: expected });
+  });
+});
+
 describe("mapOutputToUserScope dispatch", () => {
   it("throws for targets without a user-scope mapping", () => {
     expect(() => mapOutputToUserScope("cursor", { path: "x", content: "y" })).toThrow(

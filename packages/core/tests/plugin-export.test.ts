@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -160,6 +161,96 @@ describe("exportPlugin", () => {
     // safe has instructions/rules → still terminal-bounded.
     expect(result.portability.overall).toBe("terminal");
     await fs.rm(out, { recursive: true, force: true });
+  });
+});
+
+describe("exportPlugin hook script paths (#287)", () => {
+  const SYNC_CHECK = path.resolve(__dirname, "../../../packs/sync-check");
+
+  async function hookCommand(out: string): Promise<string> {
+    const { hooks } = JSON.parse(await read(out, "hooks/hooks.json")) as {
+      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    };
+    return hooks["SessionStart"]![0]!.hooks[0]!.command;
+  }
+
+  /** The sync-check pack with its hook command replaced, exported as a plugin. */
+  async function exportWithCommand(command: string) {
+    const pack = await tmp();
+    const out = await tmp();
+    await fs.cp(SYNC_CHECK, pack, { recursive: true });
+    for (const rel of ["AGENTPACK.yaml", "atoms/hooks/sync-check.yaml"]) {
+      const body = await read(pack, rel);
+      const original = /"?sh \$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/sync-check\.sh"?/;
+      expect(body).toMatch(original);
+      await fs.writeFile(
+        path.join(pack, rel),
+        body.replace(original, () => JSON.stringify(command)),
+      );
+    }
+    const result = await exportPlugin({ source: pack, outDir: out });
+    const emitted = await hookCommand(out);
+    await fs.rm(pack, { recursive: true, force: true });
+    await fs.rm(out, { recursive: true, force: true });
+    return { emitted, warnings: result.plan.warnings.join("\n") };
+  }
+
+  it("runs the bundled script from the plugin, with no copy in the project", async () => {
+    const pack = await tmp();
+    const out = await tmp();
+    const project = await tmp();
+    await fs.cp(SYNC_CHECK, pack, { recursive: true });
+    await fs.writeFile(
+      path.join(pack, "atoms/hooks/scripts/sync-check.sh"),
+      "#!/bin/sh\necho HOOK_RAN\nexit 2\n",
+    );
+    await exportPlugin({ source: pack, outDir: out });
+
+    const run = spawnSync("sh", ["-c", await hookCommand(out)], {
+      cwd: project,
+      encoding: "utf8",
+      env: {
+        PATH: process.env["PATH"],
+        CLAUDE_PROJECT_DIR: project,
+        CLAUDE_PLUGIN_ROOT: out,
+      },
+    });
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe("HOOK_RAN\n");
+    expect(run.status).toBe(2);
+    for (const dir of [pack, out, project])
+      await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    [
+      "sh $CLAUDE_PROJECT_DIR/.claude/hooks/sync-check.sh --quiet",
+      "sh ${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh --quiet",
+    ],
+    [
+      'sh "${CLAUDE_PROJECT_DIR}/.claude/hooks/sync-check.sh"',
+      'sh "${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh"',
+    ],
+    [
+      'sh "$CLAUDE_PROJECT_DIR"/.claude/hooks/sync-check.sh',
+      'sh "${CLAUDE_PLUGIN_ROOT}"/hooks/sync-check.sh',
+    ],
+    [
+      "sh ${CLAUDE_PROJECT_DIR}/.claude/hooks/sync-check.sh --project ${CLAUDE_PROJECT_DIR}",
+      "sh ${CLAUDE_PLUGIN_ROOT}/hooks/sync-check.sh --project ${CLAUDE_PROJECT_DIR}",
+    ],
+  ])("rewrites %s", async (command, expected) => {
+    const { emitted, warnings } = await exportWithCommand(command);
+    expect(emitted).toBe(expected);
+    expect(warnings).not.toContain("does not include");
+  });
+
+  it("keeps and reports a project file the plugin does not ship", async () => {
+    // `sync-check.sh.local` must not be mistaken for the bundled `sync-check.sh`.
+    const command = "sh ${CLAUDE_PROJECT_DIR}/.claude/hooks/sync-check.sh.local";
+    const { emitted, warnings } = await exportWithCommand(command);
+    expect(emitted).toBe(command);
+    expect(warnings).toContain("`.claude/hooks/sync-check.sh.local`");
   });
 });
 
