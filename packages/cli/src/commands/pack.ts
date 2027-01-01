@@ -167,6 +167,9 @@ export function registerPack(program: Command): void {
               ),
             );
           }
+          for (const w of result.plan.warnings) {
+            console.log(pc.yellow(`  ⚠ ${w}`));
+          }
           console.log("");
           console.log(
             pc.dim(

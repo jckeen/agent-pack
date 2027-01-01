@@ -8,6 +8,7 @@ import { getAdapter } from "../adapters/index.js";
 import { loadManifest } from "../parser/loadManifest.js";
 import { validateManifest } from "../validator/validateManifest.js";
 import { createInstallPlan } from "../planner/createInstallPlan.js";
+import { rewriteHookPathsForPlugin } from "./pluginHookPaths.js";
 import { UnknownProfileError } from "../planner/resolveAtoms.js";
 import { stableJsonStringify } from "../adapters/types.js";
 import { summarizePortability, type PortabilitySummary } from "../portability.js";
@@ -175,6 +176,9 @@ function toPluginFiles(
     ),
   );
   const guidanceName = guidanceSkillName(pluginName, files, warnings);
+  const relocatedPaths = files
+    .filter((f) => f.path.startsWith(".claude/") && f.path !== ".claude/settings.json")
+    .map((f) => f.path.slice(".claude/".length));
 
   for (const f of files) {
     if (f.path === "CLAUDE.md") {
@@ -192,7 +196,8 @@ function toPluginFiles(
       // Extract just the hooks block into the plugin's hooks/hooks.json.
       const hooks = extractHooks(f.content);
       if (hooks) {
-        out.push(mk("hooks/hooks.json", stableJsonStringify({ hooks })));
+        const pluginHooks = rewriteHookPathsForPlugin(hooks, relocatedPaths, warnings);
+        out.push(mk("hooks/hooks.json", stableJsonStringify({ hooks: pluginHooks })));
       }
       continue;
     }
@@ -298,9 +303,9 @@ function guidanceSkill(manifest: AgentPackManifest, name: string, body: string):
   );
 }
 
-function extractHooks(settingsJson: string): unknown | null {
+function extractHooks(settingsJson: string): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(settingsJson) as { hooks?: unknown };
+    const parsed = JSON.parse(settingsJson) as { hooks?: Record<string, unknown> };
     if (parsed.hooks && Object.keys(parsed.hooks).length > 0) {
       return parsed.hooks;
     }
