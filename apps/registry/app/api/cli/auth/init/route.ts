@@ -9,10 +9,12 @@ export async function POST(req: Request): Promise<Response> {
   const rl = hit(clientKey(req, "auth-init"), 20, 60_000);
   if (!rl.allowed) return tooManyRequests(rl);
   const entry = createDeviceCode();
+  // Without NEXT_PUBLIC_REGISTRY_URL only the path: the CLI knows the host.
+  const base = process.env.NEXT_PUBLIC_REGISTRY_URL?.replace(/\/+$/, "") ?? "";
   return NextResponse.json({
     deviceCode: entry.deviceCode,
     userCode: entry.userCode,
-    verificationUrl: `${process.env.NEXT_PUBLIC_REGISTRY_URL ?? ""}/cli/auth`,
+    verificationUrl: `${base}/cli/auth`,
     expiresAt: new Date(entry.expiresAt).toISOString(),
     interval: 5,
   });

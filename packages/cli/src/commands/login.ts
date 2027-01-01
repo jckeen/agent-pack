@@ -45,11 +45,13 @@ export function registerLogin(program: Command): void {
           process.exit(1);
         }
         const init = (await initRes.json()) as InitResponse;
+        // A registry that doesn't know its own public address sends only the path.
+        const verificationUrl = new URL(init.verificationUrl, registry).href;
         console.log(pc.bold(`\nAgentPack CLI login`));
-        console.log(`Visit: ${pc.cyan(init.verificationUrl)}`);
+        console.log(`Visit: ${pc.cyan(verificationUrl)}`);
         console.log(`Enter code: ${pc.yellow(pc.bold(init.userCode))}`);
         console.log(pc.dim(`(expires ${init.expiresAt})`));
-        tryOpen(init.verificationUrl);
+        tryOpen(verificationUrl);
 
         const deadline = new Date(init.expiresAt).getTime();
         const interval = Math.max((init.interval || 5) * 1000, 1000);
@@ -101,18 +103,21 @@ export function registerLogin(program: Command): void {
     });
 }
 
+/** Best effort: the URL is already printed, so a missing opener is not an error. */
 function tryOpen(url: string): void {
-  const cmd =
+  // The URL comes from the registry. Only hand web addresses to the OS opener.
+  if (!/^https?:\/\//i.test(url)) return;
+  const [cmd, args]: [string, string[]] =
     process.platform === "darwin"
-      ? "open"
+      ? ["open", [url]]
       : process.platform === "win32"
-        ? "start"
-        : "xdg-open";
-  try {
-    spawn(cmd, [url], { stdio: "ignore", detached: true }).unref();
-  } catch {
-    /* user can copy/paste */
-  }
+        ? // `start` is a cmd.exe builtin, and cmd.exe would interpret `&` in the URL.
+          ["rundll32", ["url.dll,FileProtocolHandler", url]]
+        : ["xdg-open", [url]];
+  const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+  // A missing command is reported here, not thrown; unhandled, it would end the login.
+  child.on("error", () => {});
+  child.unref();
 }
 
 function sleep(ms: number): Promise<void> {

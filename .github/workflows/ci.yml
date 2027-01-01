@@ -101,6 +101,46 @@ jobs:
             --target generic --profile safe --project "$B" --yes
           diff "$A/AGENTPACK.lock" "$B/AGENTPACK.lock"
 
+  # The db suite runs against a fake client, so SQL that Postgres refuses would
+  # otherwise only surface on the first real deploy (#300).
+  migrations:
+    name: migrations (real Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 9.15.4
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations to an empty database
+        env:
+          AGENTPACK_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: pnpm --filter @agentpack/db exec vitest run tests/migrations.realpg.test.ts
+
   # Sync S4 (#113): the pack-repo composite action must not rot silently —
   # run its validate + plugin-export lanes against the example pack, exactly
   # as a consumer pack repo referencing `jckeen/agent-pack/action@master` would.

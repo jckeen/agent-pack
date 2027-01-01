@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS "packs" (
   "search" tsvector GENERATED ALWAYS AS (
     setweight(to_tsvector('english', coalesce("name", '')), 'A') ||
     setweight(to_tsvector('english', coalesce("description", '')), 'B') ||
-    setweight(to_tsvector('english', array_to_string(coalesce("tags", '{}'::text[]), ' ')), 'C')
+    setweight(to_tsvector('english', array_to_tsvector(array_remove(array_remove(coalesce("tags", '{}'::text[]), null), ''))::text), 'C')
   ) STORED
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "packs_publisher_slug_uq" ON "packs" ("publisher_id", "slug");

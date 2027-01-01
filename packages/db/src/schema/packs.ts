@@ -62,10 +62,15 @@ export const packs = pgTable(
      *
      *   setweight(to_tsvector('english', coalesce(name,'')), 'A') ||
      *   setweight(to_tsvector('english', coalesce(description,'')), 'B') ||
-     *   setweight(to_tsvector('english', array_to_string(coalesce(tags,'{}'),' ')), 'C')
+     *   setweight(to_tsvector('english', array_to_tsvector(array_remove(array_remove(coalesce(tags,'{}'),null),''))::text), 'C')
+     *
+     * Postgres only accepts IMMUTABLE functions here, and `array_to_string`
+     * is STABLE (#300). `array_to_tsvector(...)::text` joins the tags with
+     * immutable functions alone, so `db:push` needs no helper function in the
+     * database first. It rejects null and empty elements, hence the removes.
      */
     search: tsvector("search").generatedAlwaysAs(
-      sql`setweight(to_tsvector('english', coalesce(name,'')), 'A') || setweight(to_tsvector('english', coalesce(description,'')), 'B') || setweight(to_tsvector('english', array_to_string(coalesce(tags,'{}'),' ')), 'C')`
+      sql`setweight(to_tsvector('english', coalesce(name,'')), 'A') || setweight(to_tsvector('english', coalesce(description,'')), 'B') || setweight(to_tsvector('english', array_to_tsvector(array_remove(array_remove(coalesce(tags,'{}'),null),''))::text), 'C')`
     ),
   },
   (t) => ({

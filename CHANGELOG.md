@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-31 — `agentpack login` can be completed
+
+- The registry has a `/cli/auth` page: sign in with GitHub, type the code from your terminal, click Approve. A code is accepted once, in any letter case and with or without dashes, and the page can't be framed by another site ([#281](https://github.com/jckeen/agent-pack/issues/281)).
+- A first GitHub sign-in creates the user. It failed before because the required `github_id` and `username` columns were never filled.
+- `agentpack login` no longer crashes when the machine has no browser opener (servers, containers, and every Windows machine), and prints a full address when the registry has no `NEXT_PUBLIC_REGISTRY_URL`.
+- `agentpack tokens …` says where to manage tokens when the registry answers 401, and the docs no longer present these commands as working ([#280](https://github.com/jckeen/agent-pack/issues/280)).
+- The `/tokens` page applies the same scope rules as `POST /api/tokens`, and revoking there takes effect at once on that server instance.
+
+## 2026-12-31 — Registry database can be provisioned
+
+- The registry schema applies to a real PostgreSQL server. The `packs.search` column used `array_to_string`, which Postgres rejects in a generated column, so both `db:push` and the migration files stopped at `CREATE TABLE "packs"`. Search results are unchanged, apart from a tag that starts with `~`, which is now found without the `~`. No database can exist from the old files, so they are corrected in place ([#300](https://github.com/jckeen/agent-pack/issues/300)).
+- `pnpm seed:import` runs again; it failed on a missing `@agentpack/db` module.
+- `scripts/bring-up-prod.sh` sets `GITHUB_ID` and `GITHUB_SECRET`, the names the registry reads. It set `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET`, and the registry refused to start.
+- CI applies the migrations and the seed import to Postgres 16.
+
 ## 2026-12-31 — Bundled hook scripts run from a plugin install
 
 - `agentpack pack plugin` points hook commands at the scripts inside the plugin (`${CLAUDE_PLUGIN_ROOT}/hooks/…`) instead of `${CLAUDE_PROJECT_DIR}/.claude/hooks/…`, which a plugin install never creates. Claude Code ignored the resulting "No such file" error, so a guard hook installed this way never ran. Plugins already exported from a pack with bundled hook scripts need to be exported again ([#287](https://github.com/jckeen/agent-pack/issues/287)).

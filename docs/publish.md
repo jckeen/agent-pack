@@ -41,8 +41,8 @@ agentpack publish
 Device-code OAuth:
 
 1. CLI calls `POST /api/cli/auth/init` → receives `{ deviceCode, userCode, verificationUrl, expiresAt, interval }`.
-2. CLI prints the user code and opens `verificationUrl` in the user's default browser (`xdg-open`/`open`/`start`).
-3. User signs in via GitHub OAuth, enters the user code on the registry's web UI, approves the request.
+2. CLI prints the user code and opens `verificationUrl` in the user's default browser (`xdg-open`, `open`, or `rundll32` on Windows). If none is available, open the printed URL yourself.
+3. On `/cli/auth` the user signs in via GitHub OAuth, types the user code shown in their terminal, and clicks **Approve**. A code works once and expires after 15 minutes. Never enter a code someone sent you: whoever started that login would be able to publish as you.
 4. CLI polls `POST /api/cli/auth/poll` every `interval` seconds. On `complete`, the response carries the bearer token + user identity.
 5. CLI writes `~/.agentpack/credentials.json` with mode `0o600` on POSIX.
 
@@ -76,16 +76,10 @@ minimum for the round-trip.
 
 ### Manual token management
 
-```bash
-# Mint a new token (requires logged-in session in the browser; the CLI also has shortcuts)
-agentpack tokens create --name "ci-publish" --scopes publish:packs@agentpack
-
-# List your tokens
-agentpack tokens list
-
-# Revoke
-agentpack tokens revoke <token-id>
-```
+Create, list, and revoke tokens on the registry's `/tokens` page, signed in with
+GitHub. The `agentpack tokens` commands call the same API with your CLI token, which
+the registry does not accept there, so they currently exit with HTTP 401 and print the
+page's address ([#280](https://github.com/jckeen/agent-pack/issues/280)).
 
 The full token value is **shown once** at creation and never again. Store it in
 your CI secret manager (GitHub Actions, etc.).
@@ -183,7 +177,7 @@ jobs:
         run: pnpm -r agentpack publish --yes
 ```
 
-Mint a CI-scoped token via `agentpack tokens create --name "github-publish" --scopes publish:packs@<publisher>`.
+Create a CI token with the `publish:packs` scope on the registry's `/tokens` page.
 Store as a repo secret. The CLI reads `AGENTPACK_TOKEN` from env when no
 credentials file is present.
 
