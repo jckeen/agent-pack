@@ -1,74 +1,17 @@
-import { redirect } from "next/navigation";
 import { and, desc, eq, isNull } from "drizzle-orm";
 
 import { TOKEN_SCOPES } from "@agentpack/core";
 
 import { auth, signIn } from "@/lib/auth";
 import { apiTokens, getDb } from "@/lib/db";
-import { generateToken } from "@/lib/tokens";
+
+import { createTokenAction, revokeTokenAction } from "./actions";
+
+/** `admin:registry` is never self-service, so don't offer it. */
+const GRANTABLE_SCOPES = TOKEN_SCOPES.filter((scope) => scope !== "admin:registry");
 
 interface PageProps {
   searchParams: Promise<{ created?: string; prefix?: string }>;
-}
-
-async function createTokenAction(formData: FormData): Promise<void> {
-  "use server";
-  const session = await auth();
-  if (!session?.user?.id) {
-    redirect("/tokens?error=unauthorized");
-  }
-  const db = getDb();
-  if (!db) {
-    redirect("/tokens?error=db_unconfigured");
-  }
-  const name = String(formData.get("name") ?? "").trim();
-  if (!name) {
-    redirect("/tokens?error=name_required");
-  }
-  const scopes = formData
-    .getAll("scopes")
-    .map((s) => String(s))
-    .filter((s) => (TOKEN_SCOPES as readonly string[]).includes(s));
-  if (scopes.length === 0) {
-    redirect("/tokens?error=scopes_required");
-  }
-  const { token, prefix, sha256 } = generateToken();
-  await db.insert(apiTokens).values({
-    userId: session.user.id,
-    publisherId: null,
-    name,
-    tokenPrefix: prefix,
-    tokenSha256: sha256,
-    scopes,
-  });
-  // Plaintext token included in redirect URL — acceptable for MVP since this
-  // is the user's own session and they're instructed to copy immediately.
-  // The token has 128 bits of entropy and is shown ONCE; refreshing the page
-  // drops it.
-  redirect(
-    `/tokens?created=${encodeURIComponent(token)}&prefix=${encodeURIComponent(prefix)}`
-  );
-}
-
-async function revokeTokenAction(formData: FormData): Promise<void> {
-  "use server";
-  const session = await auth();
-  if (!session?.user?.id) {
-    redirect("/tokens?error=unauthorized");
-  }
-  const db = getDb();
-  if (!db) {
-    redirect("/tokens?error=db_unconfigured");
-  }
-  const id = String(formData.get("id") ?? "").trim();
-  if (!id) {
-    redirect("/tokens?error=id_required");
-  }
-  await db
-    .update(apiTokens)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(apiTokens.id, id), eq(apiTokens.userId, session.user.id)));
-  redirect("/tokens?revoked=1");
 }
 
 async function signInAction(): Promise<void> {
@@ -203,7 +146,7 @@ export default async function TokensPage({
           <fieldset>
             <legend className="text-sm font-medium text-ink-700">Scopes</legend>
             <div className="mt-2 flex flex-wrap gap-3">
-              {TOKEN_SCOPES.map((scope) => (
+              {GRANTABLE_SCOPES.map((scope) => (
                 <label
                   key={scope}
                   className="flex items-center gap-2 text-sm text-ink-700"

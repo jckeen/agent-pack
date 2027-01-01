@@ -6,6 +6,7 @@
 - A first GitHub sign-in creates the user. It failed before because the required `github_id` and `username` columns were never filled.
 - `agentpack login` no longer crashes when the machine has no browser opener (servers, containers, and every Windows machine).
 - `agentpack tokens …` says where to manage tokens when the registry answers 401, and the docs no longer present these commands as working ([#280](https://github.com/jckeen/agent-pack/issues/280)).
+- The `/tokens` page applies the same scope rules as `POST /api/tokens`, and revoking there takes effect at once on that server instance.
 
 ## 2026-12-31 — Registry database can be provisioned
 
